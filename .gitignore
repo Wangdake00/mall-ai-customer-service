@@ -9,3 +9,25 @@ target/
 .settings/
 .classpath
 .project
+
+# 本地运行时数据与日志（MySQL 数据目录/socket、服务日志与 pid）#
+data/
+logs/
+*.log
+*.pid
+
+# 环境变量与密钥（禁止提交）#
+.env
+.env.*
+*.pem
+*.key
+application-local.yml
+application-local.yaml
+
+# 操作系统与编辑器 #
+.DS_Store
+Thumbs.db
+.vscode/
+
+# WorkBuddy 本地工作数据（个人日志/记忆，不纳入代码仓库）#
+.workbuddy/

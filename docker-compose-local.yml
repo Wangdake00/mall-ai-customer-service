@@ -1,0 +1,38 @@
+# 本地隔离环境：与本机已有的 MySQL(3306)/Redis(6379) 完全隔离，不冲突
+# 用法：docker compose -f docker-compose-local.yml up -d
+services:
+  mysql:
+    image: docker.m.daocloud.io/library/mysql:5.7
+    container_name: mall-mysql
+    command: mysqld --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "13306:3306"
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    container_name: mall-redis
+    restart: unless-stopped
+    ports:
+      - "16379:6379"
+
+  nacos:
+    image: nacos/nacos-server:v2.2.3
+    container_name: mall-nacos
+    restart: unless-stopped
+    environment:
+      MODE: standalone
+      SPRING_DATASOURCE_PLATFORM: ""
+    ports:
+      - "18848:8848"
+      # Nacos 2.x 客户端 gRPC 端口 = HTTP端口+1000，故 18848 -> 19848
+      - "19848:9848"
