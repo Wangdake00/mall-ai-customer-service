@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.4 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.5 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
+>
+> **v1.5 变更（T2 落地，2026-12-07）**：① `mall-ai` 模块已建（端口 **8088**），**双通道鉴权实测通过**（匿名 `/chat` 可用、会员路径 `login_required` 非 401、有效 JWT 解析出 memberId）；② **BOM 改放模块内**（原写根 pom），并记录 `mall-common` 带 web → **Servlet 栈，SSE 改 `SseEmitter`**；③ `GraphSmokeTest` 补上 P0 未验的 Graph；④ 新增事实 #11；⑤ 4.1/4.2/4.3/4.4/4.5 改为「已落地」并附实测证据。**网关运行态未验**（本机无 Nacos/Redis）。
 >
 > **v1.4 变更（P0 实测落地，2026-12-07）**：① P0 三条通过标准**全部实测通过**（Boot 3.5.14 + Spring AI 1.1.2 + Alibaba 1.1.2.3，DashScope `qwen-plus`，`@Tool` 真被调用）；② **修正事实 #9**——`spring-ai-alibaba-bom 1.1.2.2` 不管理 `starter-dashscope`，**必须同时 import `spring-ai-alibaba-extensions-bom 1.1.2.3`**，否则 POM 解析即失败；③ Step 1.5 / 4.1 的 pom 片段、验收清单、硬准入状态同步更新；④ 明确 P0 **未覆盖** Graph 与 WebFlux/SSE，留作 T2/T5 首日补验。
 >
@@ -31,8 +33,8 @@
 |---|---|
 | 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
 | 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
-| 已交付资产 | `mall-ai-agent/` 离线基线，13 条确定性断言 **13/13 PASS**（`eval/report.md`） |
-| 未交付 | `mall-ai` Java 模块**尚未创建**；**P0 兼容性已实测通过**（2026-12-07，Boot 3.5.14 + Spring AI 1.1.2 + Alibaba 1.1.2.3，三条全中，见 Step 1.5） |
+| 已交付资产 | `mall-ai/` **Java 模块骨架（T2）**：双通道鉴权 + `/chat` + `/session/me` + Graph 冒烟；`mall-ai-agent/` 离线基线，13 条确定性断言 **13/13 PASS**（`eval/report.md`） |
+| 未交付 | 工具层（T3）、卡片（T4）、Graph 编排/SSE/BM25（T5）；P0 兼容性 ✅、T2 模块 ✅（2026-12-07，见 Step 1.5 与 Step 2） |
 | 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
 
 ### 四阶段与关闭条件
@@ -40,7 +42,7 @@
 | 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
 |---|---|---|---|
 | **P0 最小验证** ✅（2026-12-07 通过） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
-| **P1 最小可用**（当前起点） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
+| **P1 最小可用**（进行中：T2 ✅ → T3） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
 
@@ -59,7 +61,7 @@
 | # | 任务 | 完成定义 | 对应章节 |
 |---|---|---|---|
 | T1 | P0 最小验证 ✅ | 临时 demo 启动成功；Chat 返回非空；`queryOrder` 被真实调用；事实 #9 已回填实测组合（2026-12-07） | Step 1.5 |
-| T2 | 建 `mall-ai` 模块 + 双通道鉴权 | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
+| T2 | 建 `mall-ai` 模块 + 双通道鉴权 ✅ | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
 | T3 | 4 个只读工具 | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
 | T4 | 卡片 Assembler + demo 页 | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
 | T5 | FAQ BM25 + Graph + SSE | 无命中转人工；五类事件 + `login_required`；断线可续 | Step 5 + Step 6 |
@@ -87,6 +89,7 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | 8 | 前端 `handleBuy()` 只提示「暂时只支持从购物车下单！」；网关白名单已放行 `/mall-portal/product/**` | 本地 + GitHub 前端源码 | 卡片 CTA 不能写「立即购买」；商品类工具无需会员 token 即可调 | CTA 固定「查看商品」；深链 `/pages/product/product?id=` |
 | **9**（**已实测，2026-12-07 回填**） | **Boot 3.5.14 + Spring AI 1.1.2 + Extensions 1.1.2.3 实跑通过**（启动 / Chat 非空 / `@Tool` 被真调用，三条全中）。**修正两条原判断**：① `spring-ai-alibaba-bom 1.1.2.2` **不管理** `spring-ai-alibaba-starter-dashscope`（它只管 Graph / agent-framework / studio 等主线），只引它会直接 POM 解析失败：`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`；② 因此 **`extensions-bom 1.1.2.3` 是必需项**，不是可选优化。另：2.x 线要求 Boot 4.1/4.2，本项目无法升级 | 本机实测（探针 `ai-p0-probe-min`，JDK 21 运行时 / release 17） | `mall-ai` 必须**同时** import 两个 BOM：`spring-ai-alibaba-bom 1.1.2.2`（Graph 用）+ `spring-ai-alibaba-extensions-bom 1.1.2.3`（模型 starter 用）；Spring AI 核心由传递依赖锁定 `1.1.2`，**不要显式写版本** | 打开 `mall-ai/pom.xml` 时先对这两个 BOM 做一次 `mvn help:effective-pom` 自检 |
 | **10** | **Spring AI 官方 Elasticsearch `VectorStore` starter 通常对齐 ES 8.x client**，而本项目 `mall-search` 是 **7.17.3**（无原生 `_knn`） | 生态现状推断，**未实测** | 「引入 Spring AI 就能复用现有 ES」的假设**可能不成立** | P1 先不引入 Spring AI VectorStore，检索走 `mall-search` 的 BM25；确实需要向量时再评估自研适配器 |
+| **11**（T2 实测，2026-12-07） | **`mall-common` 传递依赖了 `spring-boot-starter-web`**，所以任何依赖它的模块都是 **Servlet 栈**；`spring-ai-alibaba-graph-core 1.1.2.2` 的 `StateGraph` 在 Boot 3.5.14 上**编译与执行均正常**（`GraphSmokeTest`） | 本地实读 + 单测 | ① SSE 不能用 WebFlux 写法（`Flux<ServerSentEvent>`），要用 `SseEmitter`；② Graph 编排不需要退回自研循环；③ 两个 BOM 放 `mall-ai` 模块内即可，无需污染根 pom | `mall-ai/pom.xml` 不引 webflux；Step 6 的 SSE 片段按 `SseEmitter` 写 |
 
 > 复现命令（在仓库根执行）：
 > ```bash
@@ -108,7 +111,7 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | ⬜ `mall-ai/.../tools/*Tool.java` | Java | P1 | **P1 只做 4 个只读工具**（订单列表 / 订单详情 / 商品搜索 / 商品详情），其余 4 个 P2（设计 5.3，范围冻结见设计 11.2） |
 | ⬜ `mall-ai/.../card/ProductCardAssembler.java` | Java | P1 | 状态过滤 + 实时字段 + 卡片组装（设计 6.4） |
 | ⬜ `mall-ai/.../confirm/PendingActionService.java` | Java | P2 | 写操作确认状态机（设计 5.5.1；P1 不开放写操作） |
-| ⬜ `mall-ai/.../controller/AiChatController.java` | Java | P1 | SSE 输出，WebFlux `Flux<ServerSentEvent>` |
+| ⬜ `mall-ai/.../controller/AiChatController.java` | Java | P1 | ✅ T2 已建骨架（`/chat` 匿名 + `/session/me` 会员路径）；SSE 用 `SseEmitter` |
 | ⬜ `mall-ai/src/main/resources/static/demo/chat.html` | 前端 | P1 | **最小渲染页**：读 SSE，渲染文本流 + 卡片 + `login_required`（不依赖独立前端仓库） |
 | ⬜ `mall-ai/.../handoff/HandoffService.java` | Java | P1 | 留言工单：落库 + 通知 + 五段式交接单 + bot-only 话术（设计 5.5.2） |
 | ⬜ `mall-ai/.../kb/FaqRetriever.java` | Java | P1 | P1 用 BM25（Lucene 或关键词匹配）；起 ES 后再切混合检索 |
@@ -288,7 +291,7 @@ class DemoTools {
 **d) 未覆盖到的东西（P1 前两件事要补验）**
 
 1. **Graph（`spring-ai-alibaba-graph-core`）没在 P0 验证**：本轮只验了 `ChatClient` + `@Tool` + DashScope 自动装配。Graph 的 `StateGraph` / `CompiledGraph` 留到 T5，建议在 T2 建模块当天先写 10 行最小 Graph 编译一次。
-2. **WebFlux / SSE 没验**：探针用的是 `spring-boot-starter-web`（Servlet），而 Step 6 的 SSE 走 WebFlux。两者可共存，但 `mall-ai` 里别同时无脑引两个 starter。
+2. **WebFlux 没验，且 T2 决定不用了**：`mall-common` 带 `spring-boot-starter-web`，`mall-ai` 以 Servlet 栈启动（T2 实测 Tomcat 10.1.54）。SSE 改 `SseEmitter`，见 Step 6 的修正说明。
 3. **`@Tool` 的调用计数只证明「模型请求了工具且工具被执行」**，不证明参数解析在复杂 schema（对象/枚举/列表）下也正确——这留给 T3 的契约用例。
 
 **e) 若以后换版本导致不通过**，按此顺序处理，**仍不要动主仓库**：
@@ -297,14 +300,57 @@ class DemoTools {
 2. 仍不行降到 **3.5.8**（主 BOM 对齐版本）；
 3. 若必须保持 3.5.14，则退回「方案 B：Spring AI 原生（无 Graph）+ 自研显式循环（J3 做法）」，不阻塞主链路。
 
-### Step 2 · 建 Java 模块 `mall-ai`（替代原 Python 工程）
+### Step 2 · 建 Java 模块 `mall-ai`（替代原 Python 工程）✅ **T2 已完成（2026-12-07）**
+
+**实际落地结构**（略去 target）：
+
+```
+mall-ai/
+├── pom.xml                                   两个 BOM 在模块内（见 4.1）
+└── src/
+    ├── main/java/com/macro/mall/ai/
+    │   ├── MallAiApplication.java             @EnableDiscoveryClient + @EnableFeignClients + scanBasePackages=com.macro.mall
+    │   ├── auth/MemberAuth.java               会员身份解析（只读、无状态、可空）
+    │   ├── config/AiProperties.java           ai.model.enabled / ai.compliance.ai-disclosure
+    │   ├── guard/MemberIntent.java            会员意图确定性兜底（关键词，保守词表）
+    │   └── controller/AiChatController.java   POST /chat（匿名）、GET /session/me（会员路径）
+    ├── main/resources/
+    │   ├── application.yml                    端口 8088；sa-token 与 portal 同参；含 local profile 文档段（关 Nacos）
+    │   ├── application-dev.yml                Nacos 地址 + config import（与其他模块一致）
+    │   └── application-local.yml              已被 .gitignore 忽略，只放 mall-ai 自己的 key
+    └── test/java/com/macro/mall/ai/agent/GraphSmokeTest.java   最小 StateGraph 冒烟（补 P0 未验项）
+```
 
 ```bash
-mkdir -p mall-ai/src/main/java/com/macro/mall/ai
-mkdir -p mall-ai/src/main/resources
-# pom 见 4.1 节，先只放 Spring AI Alibaba + webflux + sa-token + openfeign
-mvn -pl mall-ai -am clean package -Ddocker.skip=true     # 必须 BUILD SUCCESS
+# 构建（全仓 skipTests=true，所以默认不跑测试）
+mvn -pl mall-ai -am clean package -Ddocker.skip=true          # ✅ BUILD SUCCESS（T2 实测）
+
+# Graph 冒烟（补 P0 遗留项）
+mvn -pl mall-ai test -DskipTests=false -Dtest=GraphSmokeTest  # ✅ Tests run: 1, Failures: 0
+
+# 本机直连启动（不需要 Nacos / MySQL / Redis）
+mvn -pl mall-ai spring-boot:run -Dspring-boot.run.profiles=local
 ```
+
+**T2 验收证据（2026-12-07 01:2x，`java -jar` 直连 8088，`local` profile，模型开启）**：
+
+| 检查 | 结果 |
+|---|---|
+| 构建 | `mvn -pl mall-ai -am package -Ddocker.skip=true` → **BUILD SUCCESS**（jar 103 MB） |
+| 启动 | `Started MallAiApplication in 8.517 seconds`，`Tomcat started on port 8088`，**无 Nacos / 无 Redis / 无 MySQL 也能起** |
+| 匿名 `/chat`（FAQ 类） | 200；`event=message`、`degraded=false`、`login=false`、带 `aiDisclosure`；真实调用 `qwen-plus`（9.87s） |
+| 匿名 `/chat`（会员意图「帮我查订单 10001」） | 200；`event=login_required`，**不是 401**，且不含任何订单数据 |
+| 已登录 `/chat`（会员意图，JWT 由同一秘钥签发） | 200；`event=message`、`login=true`，不再被拦 |
+| `/session/me` 匿名 | 200；`event=login_required` |
+| `/session/me` 有效 token | 200；`event=member_ok`、`memberId=10001` |
+| `/session/me` 篡改 token | 200；降级为 `login_required`（坏 token 不挡人） |
+| 参数校验 | 空 body → `{"code":404,"message":"messagemessage 不能为空"}`；mall-common 的既有拼装风格，功能正确但文案待优化（挪到 T3 一起改） |
+| Graph 冒烟 | `GraphSmokeTest` 1/1 PASS：`StateGraph` 编译 + 执行 + 读回状态都正常 |
+
+**成员身份的两个关键决定（务必保留）**：
+
+1. `MemberAuth` **只验签 JWT、不查 Redis 会话**。所以它回答的是「token 是不是 portal 签发且未过期」，**不能当作数据授权**——T3 的工具调用要把用户自己的 `Authorization` 透传给 mall-portal，由 portal 的会话校验做最终裁决。换来的好处：客服服务不依赖 Redis 会话即可区分匿名/登录两通道。
+2. 没有复制 1238 行的 `StpMemberUtil`。客服只需要「取可空登录 id」，复制整份会带来代码漂移与越权写权限风险。
 
 **Python 侧不再承担线上服务**，只保留离线评估（不装任何依赖也能跑）：
 
@@ -490,16 +536,27 @@ public class AiGraphConfig {
 
 每个节点是一个 `@Component`，输入输出同一个 `AgentState`（含 `memberId` / `intent` / `slots` / `toolTrace` / `cardIds` / `pendingActionId` / `confidence`）。**状态随图传递，不依赖 ThreadLocal 传业务状态**（`ToolContextHolder` 只放身份与 requestId，请求结束必须清理）。
 
-**SSE 输出用 WebFlux**：
+**SSE 输出用 `SseEmitter`（Servlet 栈；T2 修正，原方案写的 WebFlux）**
+
+> 原因：`mall-common` 自带 `spring-boot-starter-web`，`mall-ai` 实际以 **Servlet** 启动（T2 启动日志：`Tomcat initialized with port 8088`）。再引 `spring-boot-starter-webflux` 不会切换 Web 栈，只会多一个用不上的响应式实现。`SseEmitter` 在 MVC 下同样能推 `event:` / `data:` / `id:`，网关与 nginx 都认。
 
 ```java
 // 网关外部路径 /mall-ai/chat 经 StripPrefix=1 后到服务端为 /chat（与其他模块一致）
 @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-public Flux<ServerSentEvent<String>> chat(@RequestBody ChatReq req) {
-    return graph.stream(new AgentState(req.sessionId(), ToolContextHolder.require()))
-        .map(ev -> ServerSentEvent.builder(ev.json()).event(ev.type()).id(ev.seq()).build());
+public SseEmitter chat(@RequestBody ChatReq req) {
+    SseEmitter emitter = new SseEmitter(60_000L);          // 超时必须设，否则连接悬挂
+    eventExecutor.execute(() -> {
+        Flux<AiEvent> stream = graph.stream(new AgentState(req.sessionId(), ToolContextHolder.get()));
+        stream.subscribe(ev -> {
+            emitter.send(SseEmitter.event().name(ev.type()).id(ev.seq()).data(ev.json()));
+        }, emitter::completeWithError, emitter::complete);
+    });
+    emitter.onCompletion(ToolContextHolder::remove);       // 与 4.3 的上下文清理对齐
+    return emitter;
 }
 ```
+
+> 若后续确实需要背压/多路复用再评估迁移 WebFlux：那是一次**替换 Web 栈**的决定（要去掉 mall-common 的 web 依赖），不是加一个 starter 的事。
 
 事件名按设计 6.5 节：`message` / `product_card` / `clarification` / `handoff` / `done` / **`login_required`**（v1.2 新增）。
 
@@ -660,9 +717,9 @@ python -m app.cli --json "订单多久不付款会自动取消"
 
 > 主线从 Python 换到 Java 后，本章从「P1 上线 BFF 时做」变为「**P1 就要做**」。**顺序上鉴权优先于路由开放**：先补 `SaTokenConfig`，再开网关路由，避免出现无鉴权的窗口期。
 
-### 4.1 `pom.xml`（根）与 `mall-ai/pom.xml`
+### 4.1 `pom.xml`（根）与 `mall-ai/pom.xml`（✅ T2 已落地，2026-12-07）
 
-**根 pom 两处改动**：
+**根 pom 只改一处**：
 
 ```xml
 <modules>
@@ -672,10 +729,16 @@ python -m app.cli --json "订单多久不付款会自动取消"
 </modules>
 ```
 
+**两个 BOM 放在 `mall-ai/pom.xml` 内，不放根 pom**（与原方案的差异，理由如下）：
+
+- 根 pom 的 `dependencyManagement` 会被 mall-admin / mall-portal 等 9 个模块继承，等于把 AI 技术栈的版本裁决权交给它们；后续 AI 依赖升级会牵连无关模块的构建。
+- 放模块内后，`mvn -pl mall-ai -am package` 的解析结果与实测探针（`ai-p0-probe-min`）完全一致，其他模块零影响。
+
 ```xml
+<!-- mall-ai/pom.xml -->
 <dependencyManagement>
   <dependencies>
-    <!-- 主线：graph-core / agent-framework（P1 的 Graph 用这个） -->
+    <!-- 主线：graph-core / agent-framework -->
     <dependency>
       <groupId>com.alibaba.cloud.ai</groupId>
       <artifactId>spring-ai-alibaba-bom</artifactId>
@@ -693,7 +756,7 @@ python -m app.cli --json "订单多久不付款会自动取消"
 </dependencyManagement>
 ```
 
-**`mall-ai/pom.xml` 关键依赖**：
+**`mall-ai/pom.xml` 依赖（已落地版本）**：
 
 ```xml
 <dependencies>
@@ -702,42 +765,29 @@ python -m app.cli --json "订单多久不付款会自动取消"
     <artifactId>mall-common</artifactId>
     <version>${project.version}</version>
   </dependency>
-  <!-- AI 能力：版本由 BOM 管理，此处不要写 version -->
-  <dependency>
-    <groupId>com.alibaba.cloud.ai</groupId>
-    <artifactId>spring-ai-alibaba-starter-dashscope</artifactId>
-  </dependency>
-  <!-- Graph 编排：P0 验证通过才引；未通过则注释掉，退回自研循环 -->
-  <dependency>
-    <groupId>com.alibaba.cloud.ai</groupId>
-    <artifactId>spring-ai-alibaba-graph-core</artifactId>
-  </dependency>
-  <dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-webflux</artifactId>
-  </dependency>
-  <dependency>
-    <groupId>cn.dev33</groupId>
-    <artifactId>sa-token-spring-boot3-starter</artifactId>
-  </dependency>
-  <dependency>
-    <groupId>org.springframework.cloud</groupId>
-    <artifactId>spring-cloud-starter-openfeign</artifactId>
-  </dependency>
-  <dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-actuator</artifactId>
-  </dependency>
+  <!-- 会员身份：与 mall-portal 同一套 memberLogin + JWT -->
+  <dependency><groupId>cn.dev33</groupId><artifactId>sa-token-spring-boot3-starter</artifactId></dependency>
+  <dependency><groupId>cn.dev33</groupId><artifactId>sa-token-jwt</artifactId></dependency>
+  <!-- 注册与配置（本机无 Nacos 时用 local profile 关闭） -->
+  <dependency><groupId>com.alibaba.cloud</groupId><artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId></dependency>
+  <dependency><groupId>com.alibaba.cloud</groupId><artifactId>spring-cloud-starter-alibaba-nacos-config</artifactId></dependency>
+  <!-- 调 mall-portal 只读接口 -->
+  <dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-openfeign</artifactId></dependency>
+  <!-- AI：版本由两个 BOM 管，不写 version -->
+  <dependency><groupId>com.alibaba.cloud.ai</groupId><artifactId>spring-ai-alibaba-starter-dashscope</artifactId></dependency>
+  <dependency><groupId>com.alibaba.cloud.ai</groupId><artifactId>spring-ai-alibaba-graph-core</artifactId></dependency>
 </dependencies>
 ```
+
+⚠️ **没有引 `spring-boot-starter-webflux`**（原方案列了）：`mall-common` 自带 `spring-boot-starter-web`，同时引 webflux 只会让 Spring Boot 仍按 Servlet 启动，多一个用不上的响应式栈。**SSE 改用 `SseEmitter`**，见 Step 6 的修正。
 
 ⚠️ 三处注意：
 
 - `spring-ai-alibaba-starter-dashscope` **不要写 `<version>`**，由 **extensions-bom 1.1.2.3** 管；只引主线 `spring-ai-alibaba-bom` 会报 `dependencies.dependency.version ... is missing`（事实 #9 实测，2026-12-07）。
-- `spring-ai-alibaba-graph-core` 由主线 BOM 管版本，但 **P0 未验证过 Graph**（只验了 ChatClient + `@Tool`）。先写 10 行最小 `StateGraph` 编译一次再铺开；若不可用则注释掉走自研循环，不要阻塞 P1。
+- `spring-ai-alibaba-graph-core` 由主线 BOM 管版本，**T2 已用最小 `StateGraph` 实测通过**（`GraphSmokeTest`，见 Step 2 的验收证据），不需要再留「Graph 不可用」的退路。
 - 构建命令必须带 `-Ddocker.skip=true`（`local-setup.md` 踩坑 2：pom 绑定了作者写死的 `192.168.3.101:2375`）。
 
-### 4.2 `mall-gateway/src/main/resources/application.yml`
+### 4.2 `mall-gateway/src/main/resources/application.yml`（✅ T2 已改；运行态未验）
 
 在 `routes` 末尾追加（**注意缩进用 2 空格、与现有 `mall-demo` 条目同级**）：
 
@@ -762,7 +812,7 @@ python -m app.cli --json "订单多久不付款会自动取消"
 
 ⚠️ 匿名入口必须**按 IP / device 限流**（建议 20 次/分钟），否则会被刷模型成本。网关层限流与 `mall-ai` 内 `RateLimitFilter` 双层都要配，不能只依赖其中一层。
 
-### 4.3 `mall-gateway/src/main/java/com/macro/mall/config/SaTokenConfig.java` ⚠️ 必须改
+### 4.3 `mall-gateway/src/main/java/com/macro/mall/config/SaTokenConfig.java` ⚠️ 必须改（✅ T2 已改；运行态未验）
 
 现有 `setAuth` 里只有 `/mall-portal/**` 与 `/mall-admin/**` 两条规则。
 
@@ -786,52 +836,65 @@ SaRouter.match("/mall-admin/**", r -> StpUtil.checkLogin());
 
 `ToolContextHolder` 必须在请求结束（含 SSE 完成 / 异常 / 超时）时 `remove()`，否则线程复用会把上一个用户的 `memberId` 带给下一个请求——这在 WebFlux 下尤其危险，不要用普通 `ThreadLocal`，用 Reactor Context 或 `Sinks` 生命周期回调清理。
 
-### 4.4 `config/ai/mall-ai-dev.yaml`（新增，导入 Nacos）
+### 4.4 `config/ai/mall-ai-dev.yaml`（✅ 文件已建，⏳ 未导入 Nacos）
+
+> **原则：配置跟着代码长**。T2 只写了「已经有代码消费」的键，先把空壳配置全铺上会让人误以为功能已实现。后续 T5 补 `graph/retrieval`、T7 补 `handoff`。
+
+**T2 实际内容**：
 
 ```yaml
 ai:
   model:
-    provider: dashscope-compatible
-    # api-key 用环境变量注入，禁止写进配置文件（设计 9.4）
-    api-key: ${AI_MODEL_API_KEY:}
-    timeout-ms: 3500
-    max-iterations: 3          # 单轮工具调用上限（设计 5.1）
+    enabled: true            # 本环境开启模型；无 key 的机器置 false 也能跑匿名链路
+    name: qwen-plus
+  compliance:
+    ai-disclosure: "内容由 AI 生成，仅供参考"   # 显式标识，禁止被模型改写
+```
+
+**规划中、随功能落地再补的段**（不要提前写死）：
+
+```yaml
+ai:
+  model:
+    timeout-ms: 3500           # T5：Graph 节点超时
+    max-iterations: 3          # T5：单轮工具调用上限（设计 5.1）
   guide:
-    enabled: true                  # 导购总开关，灰度期可一键关闭
-    max-cards: 1                   # P1 只出 1 张；P2 改 3（设计 6.10）
-    allow-category-ids: []         # 推荐范围白名单（借鉴 ChatWiki group_ids）
+    enabled: true              # T4：导购总开关，灰度期可一键关闭
+    max-cards: 1               # T4：P1 只出 1 张；P2 改 3（设计 6.10）
+    allow-category-ids: []     # T4：推荐范围白名单
     deny-product-ids: []
   rate-limit:
-    member-per-minute: 10
-    anonymous-per-minute: 20       # 匿名按 IP/device 限流，防刷成本
+    member-per-minute: 10      # T7：服务内限流（网关层另有一层）
+    anonymous-per-minute: 20
   handoff:
-    notify: webhook                # webhook | email | none（P1 至少要有一种）
+    notify: webhook            # T7：webhook | email | none，P1 至少一种
     webhook-url: ${AI_HANDOFF_WEBHOOK:}
     service-hours: "09:00-21:00"
     eta-in-hours: 2
     eta-off-hours: "次日 12:00"
-  compliance:
-    ai-disclosure: "内容由 AI 生成，仅供参考"   # 显式标识，禁止被模型改写
-    content-audit: true                        # 输出/输入双向审核
 ```
 
-### 4.5 `mall-ai/`（新增 Java 单服务模块）
+> api-key **不进这个文件**：本地放 `mall-ai/src/main/resources/application-local.yml`（已在 .gitignore），线上走环境变量 `${DASHSCOPE_API_KEY}`（设计 9.4）。
 
-包结构建议（与设计 5.1 / 5.3 / 5.5.1 / 6.4 一一对应）：
+### 4.5 `mall-ai/`（✅ T2 已落地；下面是实际结构 + 后续待建）
 
 ```
 com.macro.mall.ai
-├── agent/      AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
-├── tools/      OrderQueryTool、ProductQueryTool、CouponTool、ReturnApplyTool…
-│   └── support/ ToolResult、ToolContextHolder、ToolEvents
-├── card/       ProductCardAssembler、ProductCard
-├── confirm/    PendingActionService、PendingAction
-├── kb/         FaqRetriever（P1 BM25）
-├── controller/ AiChatController（SSE）
-├── client/     PortalFeignClient、SearchFeignClient
-├── session/    SessionService（Redis 30min + MySQL 持久化）
-├── audit/      ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
-└── config/     AiProperties、RateLimitFilter、Guard
+├── MallAiApplication.java     ✅ T2
+├── auth/MemberAuth.java       ✅ T2  只验签 JWT、不查 Redis 会话（信任边界见 Step 2）
+├── config/AiProperties.java   ✅ T2  只放有代码消费的配置
+├── guard/MemberIntent.java    ✅ T2  会员意图确定性兜底（T5 交给 Graph 路由后仍保留，作为兜底）
+├── controller/AiChatController.java  ✅ T2  /chat 匿名 + /session/me 会员路径 + login_required 事件
+├── agent/      ⬜ T5  AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
+├── tools/      ⬜ T3  OrderQueryTool、ProductQueryTool …
+│   └── support/ ⬜ T3  ToolResult、ToolContextHolder、ToolEvents
+├── card/       ⬜ T4  ProductCardAssembler、ProductCard
+├── kb/         ⬜ T5  FaqRetriever（P1 BM25）
+├── client/     ⬜ T3  PortalFeignClient、SearchFeignClient
+├── session/    ⬜ T5  SessionService（Redis 30min + MySQL 持久化）
+├── audit/      ⬜ T3  ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
+├── handoff/    ⬜ T7  HandoffService
+└── confirm/    ⬜ P2  PendingActionService、PendingAction
 ```
 
 `confirm/PendingActionService` 是 **P2** 的必需类（P1 不开放写操作），负责 `pending_action_id` 的签发、`args_hash` 校验、过期与一次性消费（设计 5.5.1）。DDL 见 `document/sql/mall_ai.sql`，仅增量、可回退。
@@ -849,6 +912,15 @@ com.macro.mall.ai
 - [x] `ChatClient` 调用返回非空文本（`帮我查订单10001的状态` → 「订单号 10001 的状态是：已发货（DELIVERED）。」，HTTP 200 / 2.78s）
 - [x] `@Tool` 被模型**真实调用**（同一轮对话后 `/probe/tool-count` = **1**）
 - [x] 把实测的 Boot / Spring AI / Alibaba 三版本组合回填到第 0 章事实 #9（Boot 3.5.14 / Spring AI 1.1.2 / Alibaba 1.1.2.3，JDK 21 运行时）
+
+**T2 模块 + 双通道鉴权——✅ 2026-12-07 全过（除网关运行态）**
+- [x] `mvn -pl mall-ai -am package -Ddocker.skip=true` BUILD SUCCESS
+- [x] 匿名 `POST /chat` 可用：200 + `event=message` + `aiDisclosure`（真实 `qwen-plus` 调用）
+- [x] 匿名问会员专属问题 → `event=login_required`，HTTP **不是 401**，且不返回任何订单字段
+- [x] `GET /session/me`：有效 token → `member_ok(memberId=10001)`；匿名 / 篡改 token → `login_required`
+- [x] Graph 最小图冒烟：`StateGraph` 编译 + 执行 + 读回状态（`GraphSmokeTest` 1/1）
+- [x] `local` profile 下**不依赖 Nacos / MySQL / Redis** 可启动（`Tomcat ... 8088`）
+- [ ] 网关运行态：`/mall-ai/**` 路由 + 白名单 + `SaRouter` 双通道（配置与代码已就位、编译通过；需 Nacos + Redis，本机未起容器，留 P2 首日验证）
 
 **P1 最小可用**
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS

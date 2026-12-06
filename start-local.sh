@@ -18,4 +18,9 @@ echo "Starting mall-gateway (port 8201) ..."
 nohup java $COMMON_OPTS -jar mall-gateway/target/mall-gateway-1.0-SNAPSHOT.jar > logs/gateway.log 2>&1 &
 echo $! > logs/gateway.pid
 
+# AI 客服（8088）。模型 key 走环境变量 DASHSCOPE_API_KEY；无 key 时 ai.model.enabled=false 也能起
+echo "Starting mall-ai (port 8088) ..."
+nohup java $COMMON_OPTS -jar mall-ai/target/mall-ai-1.0-SNAPSHOT.jar > logs/ai.log 2>&1 &
+echo $! > logs/ai.pid
+
 echo "Started. Logs in ./logs/"

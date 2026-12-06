@@ -1,0 +1,62 @@
+server:
+  port: 8088
+spring:
+  application:
+    name: mall-ai
+  profiles:
+    active: dev
+  mvc:
+    pathmatch:
+      matching-strategy: ant_path_matcher
+  ai:
+    dashscope:
+      # 禁止把 key 写进仓库：本地放 application-local.yml，线上走 Nacos/环境变量（设计 9.4）
+      api-key: ${DASHSCOPE_API_KEY:}
+      chat:
+        options:
+          model: qwen-plus
+ai:
+  model:
+    # 默认关闭：无 key 的机器（CI / 新同学）也能启动并联调匿名链路，不会因为模型调用失败而 500
+    enabled: ${AI_MODEL_ENABLED:false}
+    name: qwen-plus
+  compliance:
+    ai-disclosure: "内容由 AI 生成，仅供参考"
+sa-token:
+  # 与 mall-portal / mall-gateway 保持一致，否则同一枚 token 解析不出 memberId
+  token-name: Authorization
+  timeout: 604800
+  active-timeout: -1
+  is-concurrent: true
+  is-share: false
+  token-style: uuid
+  is-log: false
+  is-read-cookie: false
+  is-read-header: true
+  token-prefix: Bearer
+  jwt-secret-key: ${SA_TOKEN_JWT_SECRET:sa-secret-key123}
+  is-print: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: '*' #暴露Actuator的监控端点
+  endpoint:
+    health:
+      show-details: always #显示健康的详细信息
+---
+# 本地直连（无 Nacos / 无 Redis 也能起）：mvn spring-boot:run -Dspring-boot.run.profiles=local
+# key 单独放 application-local.yml（已被 .gitignore 忽略）
+spring:
+  config:
+    activate:
+      on-profile: local
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+ai:
+  model:
+    enabled: ${AI_MODEL_ENABLED:true}

@@ -49,6 +49,12 @@ public class SaTokenConfig {
                     SaRouter.match(SaHttpMethod.OPTIONS).stop();
                     // 登录认证：商城前台会员认证
                     SaRouter.match("/mall-portal/**", r -> StpMemberUtil.checkLogin()).stop();
+                    // 登录认证：AI 客服（双通道，设计 2.2）——
+                    // /mall-ai/chat 等匿名路径已进 secure.ignore.urls，这里再显式排除，
+                    // 防止后续改白名单时误伤售前入口；其余 /mall-ai/** 走会员鉴权
+                    SaRouter.match("/mall-ai/**")
+                            .notMatch("/mall-ai/chat", "/mall-ai/demo/**", "/mall-ai/actuator/health")
+                            .check(r -> StpMemberUtil.checkLogin());
                     // 登录认证：管理后台用户认证
                     SaRouter.match("/mall-admin/**", r -> StpUtil.checkLogin());
                     // 权限认证：管理后台用户权限校验

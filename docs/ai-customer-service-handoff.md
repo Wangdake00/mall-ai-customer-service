@@ -27,7 +27,7 @@
 | 阶段 | 做什么 | 关闭条件 |
 |---|---|---|
 | **P0 最小验证**（✅ 2026-12-07 通过） | 仓库外临时 demo 验证版本兼容 | ① 启动成功 ② Chat 返回非空 ③ `@Tool` 真被调用，三条全中才继续 |
-| **P1 最小可用**（当前起点） | `mall-ai` 模块 + 双通道鉴权 + 4 个只读工具 + 1 张卡 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） |
+| **P1 最小可用**（进行中：T2 ✅ → T3） | `mall-ai` 模块 + 双通道鉴权 + 4 个只读工具 + 1 张卡 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集 | L2 质量验收（需真实模型+黄金集） |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体 | L3 生产验收（需灰度 A/B） |
 
@@ -63,25 +63,38 @@
 
 > P0 期间发现并修掉的一个真问题（写进事实 #9）：**只引 `spring-ai-alibaba-bom 1.1.2.2` 会 POM 解析失败**（`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`），因为 starter 归 extensions 线管。这条坑若留到 T2 才踩，会白搭半天。
 
-**P0 未覆盖、进 T2/T5 要先补验的两件事**：
-
-1. **Graph 未验证** —— 只验了 `ChatClient` + `@Tool`。T2 建模块当天先写 10 行最小 `StateGraph` 编译一次（`spring-ai-alibaba-graph-core` 由主线 BOM 管版本，本地仓库尚未下载该 jar）。
-2. **WebFlux / SSE 未验证** —— 探针用的是 Servlet 栈，Step 6 的 SSE 走 WebFlux。
-
-**下一步 = T2（建 `mall-ai` 模块 + 双通道鉴权）**，按执行方案 Step 2 与 4.1/4.2/4.3：
+**下一步 = T3（4 个只读工具 + 统一 ToolResult + ToolContextHolder）**，按执行方案 Step 3：
 
 ```bash
 cd C:\Users\32466\Desktop\mall-swarm
-git checkout -b feature/ai-customer-service    # 当前已在此分支
-# 1) 根 pom: <modules> 加 mall-ai；dependencyManagement 加两个 BOM（见执行方案 4.1）
-# 2) mall-ai/pom.xml: 两个 BOM + starter-dashscope + webflux + sa-token + openfeign + mall-common
-#    mall-ai/src/main/resources/application-local.yml 写 mall-ai 专属 key（与探针 key 分开）
-# 3) 先只求编译通过：
-mvn -pl mall-ai -am clean package -Ddocker.skip=true     # 必须 BUILD SUCCESS
-# 4) 再补鉴权：SaTokenConfig 双通道（匿名 /chat 放行；会员路径 401）→ 网关路由 /mall-ai/**
+# 已在 feature/ai-customer-service 分支
+# 1) tools/support/ToolResult + ToolContextHolder（身份只放上下文，绝不从模型参数读 memberId）
+# 2) client/PortalFeignClient（透传用户自己的 Authorization，由 portal 做最终会话校验）
+# 3) 4 个只读工具：queryMyOrders / queryOrderDetail / searchProducts / getProductCardData
+# 4) 匿名边界：商品类工具匿名可用；订单类 → login_required（不调 portal、不编造）
+mvn -pl mall-ai -am package -Ddocker.skip=true
 ```
 
-T2 的完成定义（执行方案 T2 行）：`mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401）。
+### 5.1 T2 已交付（2026-12-07，可放心在此基础上继续）
+
+**`mall-ai` 模块已建，端口 8088**，`local` profile 下不依赖 Nacos/MySQL/Redis 即可启动。
+
+| 检查 | 结果 |
+|---|---|
+| 构建 | `mvn -pl mall-ai -am package -Ddocker.skip=true` → BUILD SUCCESS |
+| 启动 | `Started MallAiApplication in 8.517 seconds`；`Tomcat ... 8088`；profile `local` |
+| 匿名 `/chat`（FAQ 类） | 200，`event=message`，真实 `qwen-plus` 回答，带 `aiDisclosure` |
+| 匿名 `/chat`（「帮我查订单10001」） | 200，`event=login_required`（**不是 401**），无订单数据 |
+| 已登录 `/chat`（同秘钥签发 JWT） | 200，`event=message`，`login=true` |
+| `/session/me` 匿名 / 有效 / 篡改 | `login_required` / `member_ok(memberId=10001)` / `login_required` |
+| Graph 冒烟 | `GraphSmokeTest` 1/1（`StateGraph` 编译+执行通过，P0 遗留项已消） |
+
+**T2 的三个关键决定（后续别推翻）**：
+1. **两个 BOM 放 `mall-ai/pom.xml`，不放根 pom**——避免 9 个无关模块继承 AI 技术栈版本；
+2. **Servlet 栈 + `SseEmitter`**——`mall-common` 自带 `spring-boot-starter-web`，加 webflux 不会切换栈（事实 #11）；
+3. **`MemberAuth` 只验签 JWT、不查 Redis 会话**——它只回答「token 是否 portal 签发且未过期」，**不能当数据授权**；T3 调 portal 时透传用户 token，由 portal 做最终校验。
+
+**未完成的一小步**：网关运行态未验（`/mall-ai/**` 路由、白名单 3 条、`SaRouter` 双通道规则都已写、编译通过，但本机 Docker 未启动 → 无 Nacos/Redis）。起容器后按执行方案 4.2/4.3 复验即可，属 P2 首日任务。
 
 ## 6. API Key 注入方式（按项目区分，推荐 `application-local.yml`）
 
@@ -112,10 +125,11 @@ T2 的完成定义（执行方案 T2 行）：`mvn -pl mall-ai -am package` 成�
    ```
 3. `application.yml` 里保留 `api-key: ${DASHSCOPE_API_KEY:}` 作为**兜底**（走系统环境变量时用），与 profile 配置不冲突，profile 优先级更高。
 
-**已落地文件**（探针项目 `C:\Users\32466\AppData\Local\Temp\ai-p0-probe\`，`ai-p0-probe-min\` 同）：
-- `src/main/resources/application-local.yml`：**探针 key 已写入并实测调通**（`qwen-plus` 返回正常；内容不在文档里留痕）
-- `.gitignore`：忽略 `application-local.yml`，防 key 泄漏
+**已落地文件**：
+- 探针（`...\Temp\ai-p0-probe\`、`ai-p0-probe-min\`）：`src/main/resources/application-local.yml` 里**探针 key 已写入并实测调通**（内容不在文档里留痕）
+- 主仓库 `mall-ai/src/main/resources/application-local.yml`：**已建但仍是占位符** `sk-替换成-mall-ai-专属key`。T2 验收时是用 `DASHSCOPE_API_KEY` 环境变量跑的，仓库内没有留 key。**你要真跑模型，往里填 mall-ai 自己的 key（或设环境变量）**
+- 各项目 `.gitignore` / 主仓库 `.gitignore` 均已忽略 `application-local.yml`
 
-> 以后建 `mall-ai` 模块时，在 `mall-ai/src/main/resources/` 下**再建一份** `application-local.yml` 写另一个 key，启动同样加 `-Dspring-boot.run.profiles=local`。主仓库 `.gitignore` 已含 `application-local.yml`，不需要再改。
+> 主仓库的 `mall-ai` 启动：`mvn -pl mall-ai spring-boot:run -Dspring-boot.run.profiles=local`（端口 8088，不需要 Nacos/MySQL/Redis）。
 >
 > 安全提醒：key 不要写进 `application.yml`、不要提交到 git、不要贴到聊天记录。Key 获取地址：阿里云百炼控制台 https://bailian.console.aliyun.com/ → API-KEY 管理。

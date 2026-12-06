@@ -1,0 +1,8 @@
+# mall-ai 服务配置（导入 Nacos：dataId=mall-ai-dev.yaml, group=DEFAULT_GROUP）
+# 只放运行时业务配置；技术参数（端口/依赖地址）留在 application.yml
+ai:
+  model:
+    enabled: true
+    name: qwen-plus
+  compliance:
+    ai-disclosure: "内容由 AI 生成，仅供参考"

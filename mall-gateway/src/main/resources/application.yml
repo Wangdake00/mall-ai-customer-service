@@ -47,6 +47,12 @@ spring:
                 - Path=/mall-demo/**
               filters:
                 - StripPrefix=1
+            - id: mall-ai
+              uri: lb://mall-ai
+              predicates:
+                - Path=/mall-ai/**
+              filters:
+                - StripPrefix=1
   data:
     redis:
       database: 0
@@ -74,6 +80,10 @@ secure:
       - "/mall-portal/product/**"
       - "/mall-portal/brand/**"
       - "/mall-portal/alipay/**"
+      # AI 客服：匿名入口必须放行，否则售前游客被 401 挡死（设计 2.2 双通道鉴权）
+      - "/mall-ai/chat"
+      - "/mall-ai/demo/**"
+      - "/mall-ai/actuator/health"
       - "/mall-admin/admin/login"
       - "/mall-admin/admin/register"
       - "/mall-admin/minio/upload"
