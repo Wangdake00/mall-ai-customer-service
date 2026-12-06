@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>mall-swarm AI 客服 · 本地 demo</title>
+    <style>
+        :root {
+            --bg: #f5f6f8;
+            --card: #ffffff;
+            --ink: #1f2329;
+            --sub: #8a9099;
+            --line: #e5e7eb;
+            --brand: #ff5000;
+            --brand-weak: #fff1eb;
+            --bot: #ffffff;
+            --user: #2b6cff;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--bg);
+            color: var(--ink);
+            font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            display: flex;
+            justify-content: center;
+        }
+
+        .app {
+            width: min(720px, 100%);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background: var(--card);
+            box-shadow: 0 0 0 1px var(--line);
+        }
+
+        header {
+            padding: 14px 18px;
+            border-bottom: 1px solid var(--line);
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+        }
+
+        header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+
+        header .tag {
+            font-size: 11px;
+            color: var(--brand);
+            background: var(--brand-weak);
+            border-radius: 999px;
+            padding: 1px 8px;
+        }
+
+        #log {
+            flex: 1;
+            overflow-y: auto;
+            padding: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .row { display: flex; }
+        .row.user { justify-content: flex-end; }
+
+        .bubble {
+            max-width: 88%;
+            background: var(--bot);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 10px 12px;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .row.user .bubble {
+            background: var(--user);
+            border-color: var(--user);
+            color: #fff;
+        }
+
+        .disclosure {
+            margin-top: 6px;
+            font-size: 11px;
+            color: var(--sub);
+            border-top: 1px dashed var(--line);
+            padding-top: 4px;
+        }
+
+        .card {
+            max-width: 88%;
+            background: #fff;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            overflow: hidden;
+            display: flex;
+            gap: 12px;
+            padding: 10px;
+        }
+
+        .card img {
+            width: 84px;
+            height: 84px;
+            object-fit: cover;
+            border-radius: 8px;
+            background: #f2f3f5;
+            flex: none;
+        }
+
+        .card .body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+        .card .title { font-weight: 600; font-size: 14px; }
+        .card .sub { color: var(--sub); font-size: 12px; }
+        .card .price-row { display: flex; align-items: baseline; gap: 8px; }
+        .card .price { color: var(--brand); font-size: 18px; font-weight: 700; }
+        .card .price::before { content: "¥"; font-size: 12px; margin-right: 1px; }
+        .card .origin { color: var(--sub); text-decoration: line-through; font-size: 12px; }
+        .card .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+        .card .tag {
+            font-size: 11px;
+            color: #b25d00;
+            background: #fff7e6;
+            border-radius: 4px;
+            padding: 0 6px;
+        }
+        .card .coupon {
+            font-size: 11px;
+            color: var(--brand);
+            border: 1px dashed #ffb08a;
+            border-radius: 4px;
+            padding: 0 6px;
+        }
+        .card .cta {
+            align-self: flex-start;
+            margin-top: 2px;
+            font-size: 12px;
+            color: #fff;
+            background: var(--brand);
+            border: none;
+            border-radius: 999px;
+            padding: 5px 14px;
+            cursor: pointer;
+        }
+        .card .reason { font-size: 12px; color: var(--sub); }
+        .card .source { font-size: 10px; color: #c3c7cd; }
+
+        .login-required {
+            max-width: 88%;
+            background: #fffbe6;
+            border: 1px solid #ffe58f;
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+
+        .login-required button {
+            margin-top: 8px;
+            font-size: 12px;
+            color: #fff;
+            background: var(--user);
+            border: none;
+            border-radius: 999px;
+            padding: 5px 14px;
+            cursor: pointer;
+        }
+
+        footer {
+            border-top: 1px solid var(--line);
+            padding: 10px 14px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .composer { display: flex; gap: 8px; }
+
+        .composer input {
+            flex: 1;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            padding: 10px 14px;
+            font-size: 14px;
+            outline: none;
+        }
+
+        .composer input:focus { border-color: var(--user); }
+
+        .composer button {
+            border: none;
+            background: var(--user);
+            color: #fff;
+            border-radius: 999px;
+            padding: 0 18px;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        .composer button:disabled { opacity: .5; cursor: default; }
+
+        .legal { font-size: 11px; color: var(--sub); text-align: center; }
+
+        .hint { font-size: 12px; color: var(--sub); padding: 0 18px 10px; }
+    </style>
+</head>
+<body>
+<div class="app">
+    <header>
+        <h1>mall-swarm AI 客服</h1>
+        <span class="tag">本地 demo</span>
+    </header>
+
+    <div id="log"></div>
+    <div class="hint">试试：<code>有没有蓝牙耳机推荐</code> · <code>我的订单到哪了</code>（需登录 token）</div>
+
+    <footer>
+        <form class="composer" id="composer">
+            <input id="input" autocomplete="off" placeholder="问点什么…" />
+            <button id="send" type="submit">发送</button>
+        </form>
+        <div class="legal" id="legal">内容由 AI 生成，仅供参考</div>
+    </footer>
+</div>
+
+<script>
+    const log = document.getElementById('log');
+    const form = document.getElementById('composer');
+    const input = document.getElementById('input');
+    const sendBtn = document.getElementById('send');
+    const legal = document.getElementById('legal');
+
+    // 演示登录：在控制台执行 localStorage.setItem('demoToken', '<JWT>') 后刷新即可走会员通道
+    const token = localStorage.getItem('demoToken');
+
+    const sessionId = 's_' + Math.random().toString(36).slice(2, 10);
+
+    function esc(text) {
+        return String(text ?? '')
+            .replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    }
+
+    function addUserBubble(text) {
+        const row = document.createElement('div');
+        row.className = 'row user';
+        row.innerHTML = '<div class="bubble"></div>';
+        row.querySelector('.bubble').textContent = text;
+        log.appendChild(row);
+        log.scrollTop = log.scrollHeight;
+    }
+
+    function addBotBubble(text, disclosure) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = text;
+        if (disclosure) {
+            const d = document.createElement('div');
+            d.className = 'disclosure';
+            d.textContent = disclosure;
+            bubble.appendChild(d);
+        }
+        row.appendChild(bubble);
+        log.appendChild(row);
+        log.scrollTop = log.scrollHeight;
+        return bubble;
+    }
+
+    function addLoginRequired(payload) {
+        const box = document.createElement('div');
+        box.className = 'login-required';
+        box.innerHTML = '<div></div><button type="button">去登录</button>';
+        box.firstChild.textContent = payload.message || '需要登录后继续。';
+        box.querySelector('button').addEventListener('click', () => {
+            // 真实环境跳小程序登录页；demo 里只提示怎么注入 token
+            alert('demo：在控制台执行\nlocalStorage.setItem("demoToken", "<JWT>")\n然后刷新页面。');
+        });
+        log.appendChild(box);
+        log.scrollTop = log.scrollHeight;
+    }
+
+    function addCard(card) {
+        const el = document.createElement('div');
+        el.className = 'card';
+        const coupons = (card.coupons || []).map(c =>
+            `<span class="coupon">${esc(c.name)} · 满${esc(c.minPoint)}减${esc(c.amount)}</span>`).join('');
+        const tags = (card.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('');
+        el.innerHTML = `
+            <img alt="" src="${esc(card.image || '')}" onerror="this.style.visibility='hidden'">
+            <div class="body">
+                <div class="title">${esc(card.title)}</div>
+                <div class="sub">${esc(card.subTitle || '')}</div>
+                <div class="price-row">
+                    <span class="price">${esc(card.price)}</span>
+                    ${card.originalPrice ? `<span class="origin">¥${esc(card.originalPrice)}</span>` : ''}
+                    <span class="sub">${esc(card.stockHint || '')}</span>
+                </div>
+                <div class="tags">${tags}${coupons}</div>
+                <div class="reason">${esc(card.reason || '')}</div>
+                <button class="cta" type="button">${esc(card.cta || '查看商品')}</button>
+                <div class="source">${esc(card.source || '')} · ${esc(card.disclaimer || '')}</div>
+            </div>`;
+        el.querySelector('.cta').addEventListener('click', () => {
+            alert('小程序深链：' + card.deeplink + '\n（demo 环境无法直接跳转）');
+        });
+        log.appendChild(el);
+        log.scrollTop = log.scrollHeight;
+    }
+
+    /** 手动解析 SSE：EventSource 不支持 POST，用 fetch + ReadableStream */
+    async function postStream(message) {
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) {
+            headers['Authorization'] = 'Bearer ' + token;
+        }
+        const resp = await fetch('/chat/stream', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ message, sessionId })
+        });
+        if (!resp.ok || !resp.body) {
+            throw new Error('HTTP ' + resp.status);
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buffer.indexOf('\n\n')) >= 0) {
+                const raw = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                handleEvent(parseEvent(raw));
+            }
+        }
+    }
+
+    function parseEvent(raw) {
+        const evt = { event: 'message', data: null };
+        for (const line of raw.split('\n')) {
+            if (line.startsWith('event:')) evt.event = line.slice(6).trim();
+            else if (line.startsWith('data:')) {
+                const chunk = line.slice(5).trim();
+                try { evt.data = evt.data === null ? JSON.parse(chunk) : (evt.data + '\n' + chunk); }
+                catch (e) { evt.data = chunk; }
+            }
+        }
+        return evt;
+    }
+
+    function handleEvent(evt) {
+        const data = evt.data || {};
+        switch (evt.event) {
+            case 'message':
+                addBotBubble(data.answer || '', data.aiDisclosure);
+                if (data.aiDisclosure) legal.textContent = data.aiDisclosure;
+                break;
+            case 'product_card':
+                addCard(data);
+                break;
+            case 'login_required':
+                addLoginRequired(data);
+                break;
+            case 'error':
+                addBotBubble(data.message || '服务开小差了。', data.aiDisclosure);
+                break;
+            case 'done':
+                break;
+            default:
+                console.debug('unknown event', evt);
+        }
+    }
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = '';
+        addUserBubble(text);
+        sendBtn.disabled = true;
+        try {
+            await postStream(text);
+        } catch (err) {
+            addBotBubble('请求失败：' + err.message);
+        } finally {
+            sendBtn.disabled = false;
+            input.focus();
+        }
+    });
+
+    // 方便演示与截图：/demo/chat.html?q=有没有蓝牙耳机推荐 自动发一条
+    const preset = new URLSearchParams(location.search).get('q');
+    if (preset) {
+        input.value = preset;
+        setTimeout(() => form.requestSubmit(), 100);
+    }
+</script>
+</body>
+</html>

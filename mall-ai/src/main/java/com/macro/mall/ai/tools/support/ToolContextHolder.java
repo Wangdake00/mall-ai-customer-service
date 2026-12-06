@@ -1,5 +1,6 @@
 package com.macro.mall.ai.tools.support;
 
+import com.macro.mall.ai.card.CardCollector;
 import org.springframework.ai.chat.model.ToolContext;
 
 /**
@@ -25,6 +26,9 @@ public final class ToolContextHolder {
     public static final String KEY_MEMBER_ID = "mall-ai.memberId";
 
     public static final String KEY_AUTHORIZATION = "mall-ai.authorization";
+
+    /** 卡片收集器（T4）：工具出卡 → SSE 层发 product_card 事件 */
+    public static final String KEY_CARD_COLLECTOR = "mall-ai.cardCollector";
 
     /**
      * @param memberId      已登录会员 id；匿名为 null
@@ -70,6 +74,17 @@ public final class ToolContextHolder {
 
     public static Long memberIdOrNull() {
         return get().memberId();
+    }
+
+    /**
+     * 取本次请求的卡片收集器；非 SSE 路径（单测 / JSON 接口）可能没有，返回 null 由调用方决定忽略。
+     */
+    public static CardCollector cardsOrNull(ToolContext toolContext) {
+        if (toolContext == null || toolContext.getContext() == null) {
+            return null;
+        }
+        Object value = toolContext.getContext().get(KEY_CARD_COLLECTOR);
+        return value instanceof CardCollector collector ? collector : null;
     }
 
     public static String authorizationOrNull() {

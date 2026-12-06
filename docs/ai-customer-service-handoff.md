@@ -27,7 +27,7 @@
 | 阶段 | 做什么 | 关闭条件 |
 |---|---|---|
 | **P0 最小验证**（✅ 2026-12-07 通过） | 仓库外临时 demo 验证版本兼容 | ① 启动成功 ② Chat 返回非空 ③ `@Tool` 真被调用，三条全中才继续 |
-| **P1 最小可用**（进行中：T2 ✅ T3 ✅ → T4） | `mall-ai` 模块 + 双通道鉴权 + 4 个只读工具 + 1 张卡 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） |
+| **P1 最小可用**（进行中：T2 ✅ T3 ✅ T4 ✅ → T5） | `mall-ai` 模块 + 双通道鉴权 + 4 个只读工具 + 1 张卡 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集 | L2 质量验收（需真实模型+黄金集） |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体 | L3 生产验收（需灰度 A/B） |
 
@@ -63,20 +63,35 @@
 
 > P0 期间发现并修掉的一个真问题（写进事实 #9）：**只引 `spring-ai-alibaba-bom 1.1.2.2` 会 POM 解析失败**（`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`），因为 starter 归 extensions 线管。这条坑若留到 T2 才踩，会白搭半天。
 
-**下一步 = T4（ProductCardAssembler + demo 渲染页）**，按执行方案 Step 4：
+**下一步 = T5（Graph 编排 + BM25 检索 + 增量 SSE）**，按执行方案 Step 5 / Step 6：
 
 ```bash
 cd C:\Users\32466\Desktop\mall-swarm
 # 已在 feature/ai-customer-service 分支
-# 1) card/ProductCard + ProductCardAssembler：四步固定逻辑（状态硬过滤→实时重取→服务端生成字段→断言可追溯）
-# 2) 深链只接受正整数 id，固定模板 /pages/product/product?id=，禁止模型输出 URL
-# 3) 价格统一 setScale(2, HALF_UP)；券必须 end_time > now（事实 #6）
-# 4) demo 页 static/demo/chat.html：渲染文本流 + 卡片 + AI 标识
-# 5) SSE 事件里加 product_card（SseEmitter，不是 WebFlux——事实 #11）
+# 1) kb/FaqRetriever：复刻 mall-ai-agent/app/retriever.py 的 bigram BM25（必须同算法，T6 才能交叉验证）
+#    + 保留「至少一个 ≥2 字词命中」硬门槛（否则复现单字误召回）
+# 2) agent/AgentState + AiGraphConfig：guard → router → retrieve → tool → generate → verify
+#    Graph 已用 GraphSmokeTest 验证可用；节点顺序见设计 5.1
+# 3) SSE 从一次性 message 改为 message_delta 增量；事件名/字段保持 T4 契约不变，前端不用改
+# 4) 检索无命中 → handoff（T7 接工单），不编造答案
 mvn -pl mall-ai -am package -Ddocker.skip=true
 ```
 
-### 5.1 T3 已交付（2026-12-07，工具层可用）
+### 5.1 T4 已交付（2026-12-07，卡片 + SSE + demo 页）
+
+| 项 | 结果 |
+|---|---|
+| 单测 | 卡片 9 + 商品工具 10 + 订单工具 9 + Graph 1 = **29/29 PASS** |
+| SSE | `POST /chat/stream`：`message` → `product_card` → `done`；匿名问订单 → `login_required` → `done` |
+| 卡片 | `price=169.00`（促销价）/ `originalPrice=249.00` / 标签 `无忧退货,免费包邮` / 可用券 `满50减5`（过期券被过滤）/ `deeplink=/pages/product/product?id=1` |
+| demo 页 | `http://localhost:8088/demo/chat.html` 渲染出气泡 + 卡片 + AI 标识；加 `?q=有没有蓝牙耳机推荐` 自动发问（截图/演示用） |
+| JSON 兼容 | `POST /chat` 同一业务逻辑，`data.cards[]` 直接返回卡片 |
+
+**T4 的两个关键决定**：
+1. **出卡是服务端确定性行为**：模型经常只调 `searchProducts` 就宣称「已为你推荐」（事实 #14），所以搜索时服务端直接为首条结果出卡，不依赖模型自觉；`getProductCardData` 保留给「用户点名商品」。
+2. **库存不下发具体数字**：模型会把 `stock=50` 原样说给用户，且库存可被爬取；搜索与卡片只给「有货 / 无货」。
+
+### 5.2 T3 已交付（2026-12-07，工具层可用）
 
 **4 个只读工具全部落地并实测**，单测 **17/17 PASS**（订单 9 + 商品 7 + Graph 1）。
 

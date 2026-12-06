@@ -17,6 +17,8 @@ public class AiProperties {
 
     private Model model = new Model();
 
+    private Guide guide = new Guide();
+
     private Compliance compliance = new Compliance();
 
     @Data
@@ -31,6 +33,15 @@ public class AiProperties {
          * 模型名，仅用于响应里回显，实际调用走 spring.ai.dashscope.chat.options.model。
          */
         private String name = "qwen-plus";
+    }
+
+    @Data
+    public static class Guide {
+
+        /**
+         * 单轮最多推送几张商品卡片。P1 固定 1 张（设计 6.10），P2 再放开。
+         */
+        private int maxCards = 1;
     }
 
     @Data

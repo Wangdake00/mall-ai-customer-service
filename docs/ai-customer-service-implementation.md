@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.6 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.7 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
+>
+> **v1.7 变更（T4 落地，2026-12-07）**：① `ProductCardAssembler` 四步逻辑落地（状态硬过滤 / 实时重取 / 服务端生成字段 / 可追溯断言）；② 新增 `POST /chat/stream`（`SseEmitter`）与事件契约 `message`/`product_card`/`done`/`login_required`/`error`；③ demo 渲染页 `/demo/chat.html`（headless 截图验收）；④ **出卡改为服务端确定性**——模型只调搜索不出卡是实测问题（事实 #14）；⑤ 单测 29 条全过。
 >
 > **v1.6 变更（T3 落地，2026-12-07）**：① **4 个只读工具全部落地并实测**（订单列表/详情、商品搜索/卡片数据），含 `ToolResult` 六种业务码、`Guard` 白名单与脱敏、`PortalFeignClient` 透传用户 token；② 新增事实 **#12**（工具执行不在请求线程 → 身份改走 `ToolContext`）与 **#13**（mall-common 的 logback 会把 api-key/token 打进日志 → 已压回 info）；③ Step 3 与 4.5 改为已落地版本；④ 单测 17 条（工具 16 + Graph 1）+ 桩 portal 全链路联调通过。
 >
@@ -35,8 +37,8 @@
 |---|---|
 | 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
 | 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
-| 已交付资产 | `mall-ai/` 骨架（T2：双通道鉴权）+ **4 个只读工具（T3）** + 17 条单测；`mall-ai-agent/` 离线基线 13/13 PASS |
-| 未交付 | 卡片组装与 demo 页（T4）、Graph 编排/SSE/BM25（T5）、13 条 JUnit 全量（T6）、留言工单（T7） |
+| 已交付资产 | `mall-ai/`：双通道鉴权（T2）+ 4 个只读工具（T3）+ **卡片组装 + SSE + demo 页（T4）**，29 条单测；`mall-ai-agent/` 离线基线 13/13 PASS |
+| 未交付 | Graph 编排/BM25/增量 SSE（T5）、13 条 JUnit 全量（T6）、留言工单（T7） |
 | 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
 
 ### 四阶段与关闭条件
@@ -44,7 +46,7 @@
 | 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
 |---|---|---|---|
 | **P0 最小验证** ✅（2026-12-07 通过） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
-| **P1 最小可用**（进行中：T2 ✅ T3 ✅ → T4） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
+| **P1 最小可用**（进行中：T2 ✅ T3 ✅ T4 ✅ → T5） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
 
@@ -65,7 +67,7 @@
 | T1 | P0 最小验证 ✅ | 临时 demo 启动成功；Chat 返回非空；`queryOrder` 被真实调用；事实 #9 已回填实测组合（2026-12-07） | Step 1.5 |
 | T2 | 建 `mall-ai` 模块 + 双通道鉴权 ✅ | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
 | T3 | 4 个只读工具 ✅ | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
-| T4 | 卡片 Assembler + demo 页 | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
+| T4 | 卡片 Assembler + demo 页 ✅ | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
 | T5 | FAQ BM25 + Graph + SSE | 无命中转人工；五类事件 + `login_required`；断线可续 | Step 5 + Step 6 |
 | T6 | JUnit 13 条 + Python 交叉 | 两边结论一致；不一致先查 Java | Step 7 |
 | T7 | 留言工单闭环 | 工单可查、通知可达、五段式交接单、bot-only 话术 | Step 6.5 |
@@ -94,6 +96,7 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | **11**（T2 实测，2026-12-07） | **`mall-common` 传递依赖了 `spring-boot-starter-web`**，所以任何依赖它的模块都是 **Servlet 栈**；`spring-ai-alibaba-graph-core 1.1.2.2` 的 `StateGraph` 在 Boot 3.5.14 上**编译与执行均正常**（`GraphSmokeTest`） | 本地实读 + 单测 | ① SSE 不能用 WebFlux 写法（`Flux<ServerSentEvent>`），要用 `SseEmitter`；② Graph 编排不需要退回自研循环；③ 两个 BOM 放 `mall-ai` 模块内即可，无需污染根 pom | `mall-ai/pom.xml` 不引 webflux；Step 6 的 SSE 片段按 `SseEmitter` 写 |
 | **12**（T3 实测，2026-12-07） | **Spring AI 1.1.2 执行工具时不在请求线程**：只用 `ThreadLocal` 传身份，工具里 `memberId` 恒为 null（联调表现为模型误答「请先登录」） | 本地实跑（桩 portal + 真实模型） | 工具身份必须走 Spring AI `ToolContext`（`.toolContext(map)` + 工具方法声明 `ToolContext` 形参）；`ThreadLocal` 只能兜底 | `ToolContextHolder.from(toolContext)`；`ToolContextFilter` 仍负责 `finally` 清理 |
 | **13**（T3 实测，2026-12-07） | **`mall-common` 的 `logback-spring.xml` 把 root 设成 DEBUG**，会把 Apache HttpClient 的请求头原样打进日志——**模型 api-key 与用户 `Authorization` 全明文** | 本地实读日志 | 客服服务的日志里不能出现 key/token | `mall-ai/application.yml` 里把 `root` 压到 `info`、`org.apache.hc`/`org.apache.http` 压到 `warn`（模块级生效，不影响其他模块） |
+| **14**（T4 实测，2026-12-07） | **模型经常只调 `searchProducts` 就直接说「已为你推荐」，不会主动再调 `getProductCardData`**；且会把搜索结果里的 `stock=50` 原样说给用户 | 本地实跑 | ① 出卡不能依赖模型自觉——由服务端在搜索时对首条结果确定性出卡；② 搜索返回值不下发具体库存，只给「有货/无货」 | `ProductQueryTool.searchProducts` 内部 `collectTopCard()`；`ProductSearchView.Item` 用 `stockHint` 代替 `stock` |
 
 > 复现命令（在仓库根执行）：
 > ```bash
@@ -113,10 +116,10 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | ⬜ `mall-ai/.../agent/AgentState.java`、`AiGraphConfig.java` | Java | P1 | Graph 状态定义与节点装配（设计 5.1） |
 | ⬜ `mall-ai/.../tools/support/ToolResult.java` | Java | P1 | 统一工具返回结构，异常不抛给模型（借鉴 J1 的 `record ToolResult`） |
 | ⬜ `mall-ai/.../tools/*Tool.java` | Java | P1 | **P1 只做 4 个只读工具**（订单列表 / 订单详情 / 商品搜索 / 商品详情），其余 4 个 P2（设计 5.3，范围冻结见设计 11.2） |
-| ⬜ `mall-ai/.../card/ProductCardAssembler.java` | Java | P1 | 状态过滤 + 实时字段 + 卡片组装（设计 6.4） |
+| ✅ `mall-ai/.../card/ProductCardAssembler.java` | Java | P1 | 状态过滤 + 实时字段 + 卡片组装（设计 6.4） |
 | ⬜ `mall-ai/.../confirm/PendingActionService.java` | Java | P2 | 写操作确认状态机（设计 5.5.1；P1 不开放写操作） |
-| ⬜ `mall-ai/.../controller/AiChatController.java` | Java | P1 | ✅ T2 已建骨架（`/chat` 匿名 + `/session/me` 会员路径）；SSE 用 `SseEmitter` |
-| ⬜ `mall-ai/src/main/resources/static/demo/chat.html` | 前端 | P1 | **最小渲染页**：读 SSE，渲染文本流 + 卡片 + `login_required`（不依赖独立前端仓库） |
+| ✅ `mall-ai/.../controller/AiChatController.java` | Java | P1 | `/chat`（JSON）+ `/chat/stream`（SSE）+ `/session/me`；`SseEmitter` |
+| ✅ `mall-ai/src/main/resources/static/demo/chat.html` | 前端 | P1 | **最小渲染页**：读 SSE，渲染文本流 + 卡片 + `login_required`（不依赖独立前端仓库） |
 | ⬜ `mall-ai/.../handoff/HandoffService.java` | Java | P1 | 留言工单：落库 + 通知 + 五段式交接单 + bot-only 话术（设计 5.5.2） |
 | ⬜ `mall-ai/.../kb/FaqRetriever.java` | Java | P1 | P1 用 BM25（Lucene 或关键词匹配）；起 ES 后再切混合检索 |
 | ⬜ `mall-ai/.../audit/ToolAuditAspect.java` | Java | P1 | 写 `ai_tool_call_log`，含 `invoked` / `claimed_success`（设计第 9 章第 9 条） |
@@ -475,41 +478,72 @@ if (resp == null || resp.getCode() != 200) return ToolResult.upstreamError();
 
 **工具 schema 不手写**：Spring AI 由 `@Tool` / `@ToolParam` 自动生成给模型的 JSON Schema；`ToolContext` 形参不进 schema。若需对外 OpenAPI（Dify 导入 / 前端调试），用 springdoc 暴露，避免契约与实现漂移。
 
-### Step 4 · ProductCardAssembler（本方案最核心的一段代码）
+### Step 4 · ProductCardAssembler + demo 渲染页 ✅ **T4 已完成（2026-12-07）**
 
-「不会推下架商品 / 不会展示过期价格」全靠这一段。Python 参考实现见 `mall-ai-agent/app/assembler.py`（已跑通），**Java 版逻辑必须与之逐条一致**，否则交叉验证会失败。逻辑固定为四步：
+「不会推下架商品 / 不会展示过期价格」全靠这一段。Python 参考实现见 `mall-ai-agent/app/assembler.py`，**Java 版逻辑必须与之逐条一致**（T6 交叉验证）。
+
+**落地文件**：
+
+| 文件 | 作用 |
+|---|---|
+| `card/ProductCard` | 卡片 DTO；所有字段服务端生成，模型只能给 `productId` + `reason` |
+| `card/ProductCardAssembler` | 四步固定逻辑 + 可追溯断言；不合法直接返回 `Optional.empty()` |
+| `card/CardCollector` | 单请求卡片收集器（去重 + 上限 1 张），挂在 `ToolContext` 上 |
+| `controller/AiChatController` | 新增 `POST /chat/stream`（`SseEmitter`），事件：`message` / `product_card` / `done` / `login_required` / `error` |
+| `static/demo/chat.html` | demo 页：SSE 渲染、卡片、AI 标识、登录提示；支持 `?q=` 自动发问（截图/演示用） |
+
+**四步固定逻辑（`ProductCardAssembler`）**：
 
 ```java
-// 1) 状态硬过滤（修复 PmsPortalProductServiceImpl.search 未过滤的隐患）
-if (!isLegal(p)) continue;     // publishStatus==1 && verifyStatus==1
-                               // && deleteStatus==0 && stock>0
+// 1) 状态硬过滤：上架 + 已审核 + 未删除 + 有货（SPU 库存>0 或任一 SKU 可用库存>0）
+if (!isLegal(p, skus)) return Optional.empty();
 
-// 2) 实时重取（不用检索快照）
-BigDecimal price = p.getPromotionPrice() != null ? p.getPromotionPrice() : p.getPrice();
-List<SmsCoupon> coupons = detail.getCouponList().stream()
-        .filter(c -> c.getEndTime() != null && c.getEndTime().isAfter(now))   // 事实 #6
-        .toList();
+// 2) 实时重取：促销价优先；券 endTime > now（事实 #6）；券按面额倒序取前 3
+BigDecimal price = (p.promotionPrice() != null ? p.promotionPrice() : p.price())
+        .setScale(2, RoundingMode.HALF_UP);
+List<Coupon> coupons = usableCoupons(detail.couponList());
 
-// 3) 服务端生成全部字段，LLM 只提供 productIds + reason
-ProductCard card = ProductCard.builder()
-        .productId(p.getId())
-        .title(p.getName())
-        .image(p.getPic())
-        .price(price.setScale(2, RoundingMode.HALF_UP).toPlainString())
-        .deeplink(buildDeeplink(p.getId()))          // /pages/product/product?id=<int>
-        .cta("查看商品")
-        .reason(reason)
-        .disclaimer("价格与库存以商品详情页为准")
-        .source("pms_product:" + p.getId() + "@" + ts)
-        .build();
+// 3) 服务端生成全部字段：深链固定模板、CTA/免责声明写死、source 带时间戳
+new ProductCard(..., deeplink(p.id()), "查看商品", reason, "价格与库存以商品详情页为准",
+                "pms_product:" + p.id() + "@" + System.currentTimeMillis());
 
-// 4) 断言：卡片里任何价格/URL 都必须能在原始响应里追溯
-assertServerSourced(card, detail);   // 不满足则丢弃该卡并记违规
+// 4) 可追溯断言：标题/图片/价格/深链任一与原始响应不一致 → 丢弃该卡并 log 违规
+if (!traceable(card, p)) return Optional.empty();
 ```
 
-`buildDeeplink()` **只接受正整数 ID**，用固定模板拼接并二次校验 `id > 0`，**禁止模型输出任意 URL**（防开放重定向）。`tags` 由 `serviceIds` 映射（1 无忧退货 / 2 快速退款 / 3 免费包邮），`stockHint` 只输出「有货 / 无货」，不显示具体库存数字。
+**实测证据（2026-12-07，桩 portal + 真实 `qwen-plus` + headless 截图）**：
 
-**Java 特有的坑**：`BigDecimal.toString()` 可能产出 `299` 也可能 `299.00`，取决于 scale 来源。卡片价格必须统一 `setScale(2, RoundingMode.HALF_UP)`，否则与原始响应的字符串对比断言会**假失败**，且用户看到的金额格式不一致。
+| 检查 | 结果 |
+|---|---|
+| 单测 | `ProductCardAssemblerTest` 9 + `ProductQueryToolTest` 10 + `OrderQueryToolTest` 9 + `GraphSmokeTest` 1 = **29/29 PASS** |
+| SSE 商品推荐 | 事件序列 `message` → `product_card` → `done`；卡片含 `price=169.00`（促销价）/ `originalPrice=249.00` / `tags=[无忧退货,免费包邮]` / 可用券 `满50减5`（**过期券已过滤**）/ `deeplink=/pages/product/product?id=1` |
+| 匿名问订单（SSE） | `login_required` → `done(reason=member_intent)`，HTTP 200 |
+| JSON `/chat` | 同一轮业务逻辑，`data.cards[]` 直接返回卡片（脚本/排障用） |
+| demo 页 | `/demo/chat.html` 200；截图确认渲染出用户气泡、AI 回答 + AI 标识、商品卡片（价格/划线价/标签/券/CTA/来源），见 `docs/assets/t4-demo-chat.png` |
+| 无泄漏 | 回答里只出现「有货」，**不再出现具体库存数字**（原先模型把 `stock=50` 直接说给用户，已从搜索返回值里移除） |
+
+**两个必须保留的决定**：
+
+1. **出卡是服务端确定性行为，不依赖模型自觉**：实测模型经常只调 `searchProducts` 就宣称「已为你推荐」，结果文字有卡没有。现在 `searchProducts` 会对**首条结果**自动拉详情并出卡（失败不影响搜索本身）；`getProductCardData` 仍保留，用于用户点名某个商品。
+2. **搜索返回值不下发具体库存**：只给 `有货 / 无货`。模型会原样复述数字，且库存可被批量爬取。
+
+**SSE 事件契约（demo 页与将来小程序共用）**：
+
+| event | data |
+|---|---|
+| `message` | `{answer, model, degraded, login, sessionId, aiDisclosure}`（**不含 cards**，避免前端重复渲染） |
+| `product_card` | `ProductCard` 全量 JSON（一卡一事件） |
+| `login_required` | `{message, sessionId, aiDisclosure}` |
+| `done` | `{sessionId, reason, aiDisclosure}`；`reason ∈ ok/member_intent/model_disabled/model_error` |
+| `error` | `{message, aiDisclosure}`（服务端异常兜底） |
+
+> T4 的 `message` 是**一次性**事件（模型同步返回）；T5 接 Graph 后再拆成增量 delta，事件名与字段保持不变，前端不用改。
+
+![demo 页渲染效果](assets/t4-demo-chat.png)
+
+`buildDeeplink()` **只接受正整数 ID**，用固定模板拼接并二次校验 `id > 0`，**禁止模型输出任意 URL**（防开放重定向）。`tags` 由 `serviceIds` 映射（1 无忧退货 / 2 快速退款 / 3 免费包邮），`stockHint` 只输出「有货 / 无货」。
+
+**Java 特有的坑**：`BigDecimal.toString()` 可能产出 `299` 也可能 `299.00`。卡片价格必须统一 `setScale(2, RoundingMode.HALF_UP)`，否则与原始响应的字符串对比断言会**假失败**，且用户看到的金额格式不一致。
 
 ### Step 5 · RAG：P1 用 BM25，起 ES 后再切混合检索
 
@@ -930,13 +964,15 @@ com.macro.mall.ai
 │   └── support/ ✅ T3  ToolResult、ToolContextHolder、ToolContextFilter、Guard、TimeText
 ├── client/     ✅ T3  PortalFeignClient（SearchFeignClient 不需要：P1 检索走本地 BM25）
 │   └── dto/    ✅ T3  PortalOrder、PortalOrderItem、PortalProduct、PortalProductDetail、PortalCoupon、PortalSkuStock
-├── card/       ⬜ T4  ProductCardAssembler、ProductCard
+├── card/       ✅ T4  ProductCard、ProductCardAssembler、CardCollector
 ├── kb/         ⬜ T5  FaqRetriever（P1 BM25）
 ├── session/    ⬜ T5  SessionService（Redis 30min + MySQL 持久化）
 ├── audit/      ⬜ T6  ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
 ├── handoff/    ⬜ T7  HandoffService
 ├── agent/      ⬜ T5  AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
 └── confirm/    ⬜ P2  PendingActionService、PendingAction
+
+src/main/resources/static/demo/chat.html   ✅ T4  demo 渲染页（SSE + 卡片 + AI 标识）
 ```
 
 `confirm/PendingActionService` 是 **P2** 的必需类（P1 不开放写操作），负责 `pending_action_id` 的签发、`args_hash` 校验、过期与一次性消费（设计 5.5.1）。DDL 见 `document/sql/mall_ai.sql`，仅增量、可回退。
@@ -975,6 +1011,15 @@ com.macro.mall.ai
 - [x] 姓名与手机号脱敏：`张三丰 → 张**`、`13812345678 → 138****5678`
 - [x] 双通道身份透传：会员接口带 `Bearer`，商品接口不带（桩服务日志可证）
 - [x] 桩 portal 全链路：模型 → 工具 → HTTP → 回答（真实 `qwen-plus`）
+
+**T4 卡片 + SSE + demo 页——✅ 2026-12-07 全过**
+- [x] `ProductCardAssemblerTest` 9 条：下架/未审核/已删除/无货拦截、促销价优先、两位小数、原价不虚标、过期券过滤、深链校验、标签映射、理由截断
+- [x] `ProductCardAssemblerTest` + `ProductQueryToolTest` + `OrderQueryToolTest` + `GraphSmokeTest` = **29/29 PASS**
+- [x] `POST /chat/stream` SSE：`message` → `product_card` → `done`；匿名会员问题 → `login_required` → `done`
+- [x] 卡片字段全部服务端生成：`price=169.00`、`originalPrice=249.00`、`deeplink=/pages/product/product?id=1`、`cta=查看商品`、`disclaimer`、`source=pms_product:1@…`
+- [x] 过期券不出现在卡片（桩里 2023/2026-11 过期的券被过滤，只留可用券）
+- [x] demo 页 `/demo/chat.html` 200，headless 截图确认文本 + 卡片 + AI 标识都渲染
+- [x] 库存不泄露具体数字（回答只说「有货」）
 
 **P1 最小可用**
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS

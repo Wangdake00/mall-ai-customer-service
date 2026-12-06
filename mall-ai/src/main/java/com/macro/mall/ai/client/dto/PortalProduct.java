@@ -21,6 +21,8 @@ public record PortalProduct(
         Integer sale,
         Integer publishStatus,
         Integer deleteStatus,
+        Integer verifyStatus,
+        String serviceIds,
         String brandName,
         String productCategoryName) {
 }
