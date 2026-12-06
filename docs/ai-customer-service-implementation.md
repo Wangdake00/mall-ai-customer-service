@@ -1,75 +1,93 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.0 ｜ 2026-12-06 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.1
+> 版本 v1.1 ｜ 2026-12-06 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.2
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。
-> 本手册中提到的 P0 代码骨架已随本次提交落在 `mall-ai-agent/`，可离线运行确定性评估。
 >
-> **事实边界**：P0 骨架实现的是「工具契约 / 商品卡片组装 / FAQ 检索 / 状态机编排 / SSE / 确定性评估」的**可运行框架**，LLM 生成层是可插拔的（无 key 时走规则式 Stub）。它没有接入真实模型、没有线上流量、没有 A/B 数据，**不能表述为「已实现 AI 客服」**。简历数字仍以 `eval/report.md` 实测为准。
+> **v1.1 变更（架构方向同步，重要）**：设计文档 v1.2 把目标架构从「Java BFF + Python Agent 双服务」修正为「**纯 Java 单服务 `mall-ai`（Spring AI Alibaba 1.x + Graph）**」，依据是 4 个真实 Java 电商客服项目的核实结果（见设计文档 3.5 节）。本手册相应做三处结构性调整：
+> ① **新增「P0 最小验证」阶段**——先证明 `spring-ai-alibaba-bom 1.1.2.2` 能在 Boot **3.5.14** 上 autoconfigure 且 `@Tool` 可用，**再往主项目里加代码**；
+> ② **主线从 Python 改为 Java 模块 `mall-ai`**；已交付的 `mall-ai-agent/` **降级为离线评估基线与契约参考实现**，不接入线上链路；
+> ③ 新增 `PendingAction` 确认状态机与「工具执行真实性」两项验收。
+>
+> **事实边界**：`mall-ai-agent/` 实现的是「工具契约 / 商品卡片组装 / FAQ 检索 / 状态机编排 / SSE / 确定性评估」的**可运行框架**，LLM 生成层可插拔（无 key 走规则式 Stub）。它**未接入真实模型、未承载线上流量、无 A/B 数据**，不能表述为「已实现 AI 客服」。**Java 侧 `mall-ai` 尚未创建，Spring AI Alibaba 的版本兼容性尚未实测**——这是本手册第一个要消除的不确定性。
 
 ---
 
-## 0. 落地前新增核实的 8 个事实（都会改变实施顺序）
+## 0. 落地前核实的事实（都会改变实施顺序）
 
-| # | 事实（本地实读） | 对实施的影响 | 绕行方案 |
-|---|---|---|---|
-| 1 | `document/sql/mall.sql` 中 `cms_help`、`cms_help_category` **都是 0 条记录**（只有建表语句） | 设计文档 1.3 节说的「可直接复用」指**表结构**，不是现成语料。直接接 RAG 会检索为空 | P0 先灌 `data/faq_seed.json` 种子语料；语料内容取自 SQL 里真实存在的 `oms_order_setting` / `oms_order_return_reason` / `sms_coupon`，并标注「演示语料，上线前需运营确认」 |
-| 2 | `docker-compose-local.yml` **只有 mysql / redis / nacos 三个服务，没有 Elasticsearch**；`local-setup.md` 也只验证了这 5 件 | 设计文档 7.2 节「P0 复用 ES 7.17.3」在本机**跑不通** | P0 用零依赖 Python BM25 建本地 FAQ 索引（`app/retriever.py`）；P1 起 `mall-search` + ES 后再切 BM25 + `script_score` 混合检索 |
-| 3 | `CommonResult<T>` = `{code, message, data}`，成功 `code=200`；`CommonPage<T>` = `{pageNum, pageSize, totalPage, total, list}` | 工具层必须剥两层壳才能拿到业务数据 | `app/portal_client.py` 的 `_unwrap()` 统一处理，失败抛 `PortalError` 而不是把错误文本喂给 LLM |
-| 4 | `GET /order/list` 的 `status` 参数**无默认值、必填**（`@RequestParam Integer status`） | 工具不传会直接 400 | `queryMyOrders` 默认注入 `status=-1`（全部），取值域白名单 `-1/0/1/2/3/4` |
-| 5 | `pms_product` 有 **38 条**真实商品数据 | 商品卡片链路可以本机实测 | 骨架提供 `FakePortalClient`（fixture）与真实 `PortalClient` 双模式 |
-| 6 | `sms_coupon` 里样例券的 `end_time` 是 **2023-11-30**（本地 SQL 为历史数据） | 卡片「可用券」标签若不过滤时间会展示**已过期券**，属于价格幻觉的一种 | `ProductCardAssembler` 对 `couponList` 增加 `end_time > now` 过滤，且券信息一律来自实时详情接口 |
-| 7 | 本机 Python **3.13.14**，Java 侧为 JDK 17 / Spring Boot 3.5.14 | Python 侧可直接跑语法校验与评估 | `python -m compileall -q`，`python eval/run_eval.py` |
-| 8 | 前端 `handleBuy()` 只提示「暂时只支持从购物车下单！」；网关白名单已放行 `/mall-portal/product/**` | 卡片 CTA 不能写「立即购买」；商品类工具无需会员 token 即可调 | CTA 固定为「查看商品」；深链 `/pages/product/product?id=` |
+| # | 事实 | 来源 | 对实施的影响 | 绕行方案 |
+|---|---|---|---|---|
+| 1 | `document/sql/mall.sql` 中 `cms_help`、`cms_help_category` **都是 0 条记录**（只有建表语句） | 本地实读 | 设计文档 1.3 节说的「可直接复用」指**表结构**，不是现成语料。直接接 RAG 会检索为空 | 先灌种子语料；语料内容取自 SQL 里真实存在的 `oms_order_setting` / `oms_order_return_reason` / `sms_coupon`，并标注「演示语料，上线前需运营确认」 |
+| 2 | `docker-compose-local.yml` **只有 mysql / redis / nacos 三个服务，没有 Elasticsearch**；`local-setup.md` 也只验证了这 5 件 | 本地实读 | 原计划「复用 ES 7.17.3」在本机**跑不通** | P1 用本地 BM25（Java 侧可用 Lucene 或退化为关键词匹配）；起 `mall-search` + ES 后再切 BM25 + `script_score` 混合检索 |
+| 3 | `CommonResult<T>` = `{code, message, data}`，成功 `code=200`；`CommonPage<T>` = `{pageNum, pageSize, totalPage, total, list}` | 本地实读 | 工具层必须剥两层壳才能拿到业务数据 | 工具层统一 `unwrap()`，失败转领域异常而不是把错误文本喂给 LLM |
+| 4 | `GET /order/list` 的 `status` 参数**无默认值、必填**（`@RequestParam Integer status`） | 本地实读 | 工具不传会直接 400 | `queryMyOrders` 默认注入 `status=-1`（全部），取值域白名单 `-1/0/1/2/3/4` |
+| 5 | `pms_product` 有 **38 条**真实商品数据 | 本地实读 | 商品卡片链路可以本机实测 | 骨架提供 fixture 与真实 client 双模式 |
+| 6 | `sms_coupon` 里样例券的 `end_time` 是 **2023-11-30**（本地 SQL 为历史数据） | 本地实读 | 卡片「可用券」标签若不过滤时间会展示**已过期券**，属于价格幻觉的一种 | `ProductCardAssembler` 对 `couponList` 加 `end_time > now` 过滤，券信息一律来自实时详情接口 |
+| 7 | 本机 Python **3.13.14**；Java 侧 JDK 17 / Spring Boot 3.5.14 | 本地实读 | Python 可直接跑评估；Java 模块需 Maven | `python eval/run_eval.py`；`mvn -Ddocker.skip=true` |
+| 8 | 前端 `handleBuy()` 只提示「暂时只支持从购物车下单！」；网关白名单已放行 `/mall-portal/product/**` | 本地 + GitHub 前端源码 | 卡片 CTA 不能写「立即购买」；商品类工具无需会员 token 即可调 | CTA 固定「查看商品」；深链 `/pages/product/product?id=` |
+| **9** | **Spring AI Alibaba 2.x 线要求 Boot 4.1/4.2；1.1.2.2 对齐的是 Spring AI 1.1.2 + Boot 3.5.8 / 3.5.10**（Extensions） | 官方版本文档，2026-12-06 | 本项目 Boot **3.5.14** 只能走 **1.x 线**，不能升 2.x | 用 `spring-ai-alibaba-bom 1.1.2.2` 统一管理，**不要再显式指定 Spring AI 版本** |
+| **10** | **Spring AI 官方 Elasticsearch `VectorStore` starter 通常对齐 ES 8.x client**，而本项目 `mall-search` 是 **7.17.3**（无原生 `_knn`） | 生态现状推断，**未实测** | 「引入 Spring AI 就能复用现有 ES」的假设**可能不成立** | P1 先不引入 Spring AI VectorStore，检索走 `mall-search` 的 BM25；确实需要向量时再评估自研适配器 |
 
 > 复现命令（在仓库根执行）：
 > ```bash
 > grep -c "INSERT INTO \`cms_help\`" document/sql/mall.sql          # 0
 > grep -c "INSERT INTO \`pms_product\`" document/sql/mall.sql        # 38
 > grep -ci elastic docker-compose-local.yml                          # 0
+> grep -n "spring-boot.version" pom.xml                              # 3.5.14
 > ```
 
 ---
 
 ## 1. 产物总览（本次已落地的用 ✅ 标注）
 
-| 路径 | 归属 | 阶段 | 作用 |
+| 路径 | 语言 | 阶段 | 作用 |
 |---|---|---|---|
-| ✅ `mall-ai-agent/app/config.py` | Python | P0 | 环境变量配置，零第三方依赖 |
-| ✅ `mall-ai-agent/app/schemas.py` | Python | P0 | 请求 / SSE 事件 / 卡片数据结构 |
-| ✅ `mall-ai-agent/app/contracts.py` | Python | P0 | 8 个工具的 JSON Schema + 参数白名单（设计 5.3 节） |
-| ✅ `mall-ai-agent/app/guard.py` | Python | P0 | memberId 服务端注入、参数白名单、注入检测、上架校验、深链白名单 |
-| ✅ `mall-ai-agent/app/portal_client.py` | Python | P0 | 调真实 `mall-portal` 接口，剥 `CommonResult`；含离线 Fake 实现 |
-| ✅ `mall-ai-agent/app/assembler.py` | Python | P0 | **ProductCardAssembler**：状态过滤 + 实时字段 + 卡片组装（设计 6.4 节） |
-| ✅ `mall-ai-agent/app/retriever.py` | Python | P0 | 零依赖中文 BM25（bigram 切分）+ 阈值拒答 |
-| ✅ `mall-ai-agent/app/llm.py` | Python | P0 | OpenAI 兼容客户端 / 规则式 Stub 双实现 |
-| ✅ `mall-ai-agent/app/state.py`、`workflow.py` | Python | P0 | 状态对象与 LangGraph 图（缺依赖时退化为顺序编排） |
-| ✅ `mall-ai-agent/app/main.py` | Python | P0 | FastAPI：`/health`、`/chat`(SSE)、`/tools`(OpenAPI 契约) |
-| ✅ `mall-ai-agent/data/faq_seed.json` | Python | P0 | 种子 FAQ（内容取自真实 SQL 数据，标注待运营确认） |
-| ✅ `mall-ai-agent/eval/contract_cases.jsonl`、`run_eval.py` | Python | P0 | 确定性 CONTRACT 断言，产出 `eval/report.md` |
-| ⬜ `mall-ai/`（Java BFF） | Java | P1 | 会话、鉴权透传、Feign、限流、审计、SSE 转发 |
+| ⬜ `mall-ai/pom.xml` | Java | **P1 主线** | 新模块，继承根 parent；引入 `spring-ai-alibaba-bom 1.1.2.2`（事实 #9） |
+| ⬜ `mall-ai/.../agent/AgentState.java`、`AiGraphConfig.java` | Java | P1 | Graph 状态定义与节点装配（设计 5.1） |
+| ⬜ `mall-ai/.../tools/support/ToolResult.java` | Java | P1 | 统一工具返回结构，异常不抛给模型（借鉴 J1 的 `record ToolResult`） |
+| ⬜ `mall-ai/.../tools/*Tool.java` | Java | P1 | 8 个 `@Tool`，映射真实 portal 接口（设计 5.3） |
+| ⬜ `mall-ai/.../card/ProductCardAssembler.java` | Java | P1 | 状态过滤 + 实时字段 + 卡片组装（设计 6.4） |
+| ⬜ `mall-ai/.../confirm/PendingActionService.java` | Java | P1 | 写操作确认状态机（设计 5.5.1，借鉴 J3） |
+| ⬜ `mall-ai/.../controller/AiChatController.java` | Java | P1 | SSE 输出，WebFlux `Flux<ServerSentEvent>` |
+| ⬜ `mall-ai/.../kb/FaqRetriever.java` | Java | P1 | P1 用 BM25（Lucene 或关键词匹配）；起 ES 后再切混合检索 |
+| ⬜ `mall-ai/.../audit/ToolAuditAspect.java` | Java | P1 | 写 `ai_tool_call_log`，含 `invoked` / `claimed_success`（设计第 9 章第 9 条） |
 | ⬜ `config/ai/mall-ai-dev.yaml` | Nacos | P1 | 模型密钥、导购开关、推荐范围白名单 |
-| ⬜ `document/sql/mall_ai.sql` | DDL | P1 | 设计第 8 章的 8 张表（仅增量） |
-| ⬜ `mall-app-web` 独立前端仓库 | 前端 | P1 | `product-card` 组件、深链跳转、四类埋点 |
-| ⬜ `eval/golden_set.jsonl`、`docs/benchmark.md`、`docs/product-card-ab.md` | 评估 | P1 | 简历数字的唯一来源 |
+| ⬜ `document/sql/mall_ai.sql` | DDL | P1 | 设计第 8 章表（含 `ai_pending_action`），仅增量、可回退 |
+| ⬜ `mall-app-web` 独立前端仓库 | 前端 | P2 | `product-card` 组件、深链跳转、四类埋点 |
+| ⬜ `eval/golden_set.jsonl`、`docs/benchmark.md`、`docs/product-card-ab.md` | 评估 | P2 | 简历数字的唯一来源 |
+| **以下为已交付的 Python 侧——离线基线，不接入线上链路** | | | |
+| ✅ `mall-ai-agent/app/contracts.py` | Python | 已交付 | 8 个工具 JSON Schema + 参数白名单，**作为 Java 工具契约的参考实现** |
+| ✅ `mall-ai-agent/app/guard.py` | Python | 已交付 | memberId 注入、参数白名单、注入检测、上架校验、深链白名单 |
+| ✅ `mall-ai-agent/app/assembler.py` | Python | 已交付 | ProductCardAssembler 参考实现（**Java 版逻辑必须与之一致**） |
+| ✅ `mall-ai-agent/app/retriever.py` | Python | 已交付 | 零依赖中文 BM25 + 二字硬门槛；Java 侧可复刻同一算法保证行为一致 |
+| ✅ `mall-ai-agent/app/workflow.py`、`state.py` | Python | 已交付 | 顺序编排参考实现，供 Java Graph 的节点顺序对照 |
+| ✅ `mall-ai-agent/app/portal_client.py` | Python | 已交付 | `CommonResult` 剥离逻辑参考；含离线 Fake 实现 |
+| ✅ `mall-ai-agent/eval/contract_cases.jsonl`、`run_eval.py` | Python | 已交付 | 13 条确定性断言，**用于交叉验证 Java 实现是否偏离契约** |
+| ✅ `mall-ai-agent/app/main.py`、`cli.py`、`llm.py`、`data/` | Python | 已交付 | FastAPI / CLI 演示入口与种子语料；**不上线** |
 
-**依赖方向**：`guard / contracts / assembler / retriever` 是零依赖纯函数层 → `portal_client` 依赖标准库 → `workflow / main` 依赖 FastAPI + LangGraph。**纯函数层不导入任何第三方包**，这样 `eval/run_eval.py` 在未装依赖的机器上也能跑出报告。
+**依赖方向（Python 侧）**：`guard / contracts / assembler / retriever` 是零依赖纯函数层 → `portal_client` 依赖标准库 → `workflow / main` 依赖 FastAPI + LangGraph。纯函数层不导入任何第三方包，因此 `eval/run_eval.py` 在未装依赖的机器上也能跑出报告。
+
+**Java 侧的定位**：`mall-ai` 是**唯一的线上服务**，同时承担 BFF（鉴权、限流、SSE 对外、卡片组装）与 Agent 编排（Graph、工具调用）。Python 侧只在离线跑，不进入请求链路。
 
 ---
 
-## 2. 三阶段路线（每阶段都有可执行的验收命令）
+## 2. 四阶段路线（每阶段都有可执行的验收命令）
 
 | 阶段 | 目标 | 关键任务 | 验收命令 | 简历证据 |
 |---|---|---|---|---|
-| **P0 最小可用**（本次骨架） | 单机跑通「显式商品名 → 1 张卡片 + 深链」和 FAQ 问答 | ① 灌种子 FAQ ② 8 个工具契约 ③ 卡片组装与状态过滤 ④ BM25 RAG ⑤ 状态机 + SSE ⑥ 确定性 eval | `python -m compileall -q mall-ai-agent/app mall-ai-agent/eval`<br>`python mall-ai-agent/eval/run_eval.py`<br>`curl -N -X POST localhost:8090/chat ...` | `eval/report.md`（**仅含确定性断言通过率**，不是业务指标） |
-| **P1 企业级**（简历主线） | Java BFF 上线 + 真实模型 + 灰度 | ① 第 4 章 Java 改动 ② 接 LLM 与 ES 混合检索 ③ 200+ 黄金集 + LLM-as-Judge ④ 埋点 A/B ⑤ 压测与成本对账 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python eval/run_eval.py --full` | `eval/report.md`（完整指标）<br>`docs/benchmark.md`<br>`docs/product-card-ab.md` |
-| **P2 进阶** | 写操作 HITL、一键加购、多 Agent | 退货申请二次确认 + 幂等、SKU 解析、知识自动更新 | 契约用例 + 人工抽检 | 自助解决率 / 转人工率 |
+| **P0 最小验证**（v1.1 新增，约半天） | 证明 Spring AI Alibaba 1.1.2.2 能在 Boot 3.5.14 上跑通 | ① 仓库外临时 demo（不进主仓库）② 引入 `spring-ai-alibaba-bom` + DashScope starter ③ 一次 `ChatClient` 调用 ④ 一个 `@Tool` 被模型真实调用 | `mvn -Ddocker.skip=true compile`<br>`curl "localhost:8099/demo/chat?q=..."` | 无（探路阶段，不产生简历数字） |
+| **P1 最小可用**（当前起点） | `mall-ai` 跑通「显式商品名 → 1 张卡片 + 深链」与 FAQ 问答 | ① 建 `mall-ai` 模块 ② 8 个 `@Tool` ③ `ProductCardAssembler` ④ BM25 RAG ⑤ Graph + SSE ⑥ 用 Python `eval/` 交叉验证 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py` | `eval/report.md`（**仅含确定性断言通过率**，不是业务指标） |
+| **P2 企业级**（简历主线） | 网关鉴权 + 真实模型 + 灰度 | ① 第 4 章网关与鉴权改动 ② 接 LLM 与 ES 混合检索 ③ 200+ 黄金集 + LLM-as-Judge ④ 埋点 A/B ⑤ 压测与成本对账 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py --full` | `eval/report.md`（完整指标）<br>`docs/benchmark.md`<br>`docs/product-card-ab.md` |
+| **P3 进阶** | 写操作 HITL、一键加购、多智能体 | `PendingAction` 写操作、SKU 解析、知识自动更新 | 契约用例 + 人工抽检 | 自助解决率 / 转人工率 |
 
-**顺序约束（不要跳步）**：先跑通 P0 确定性断言 → 再接真实 LLM → 再上 Java BFF 鉴权 → 最后才谈指标。原因：卡片字段准确率、下架拦截率这类 100% 断言不依赖模型，先固化成回归门禁，后续换模型/Prompt 才有基线可比。
+**顺序约束（不要跳步）**：
+
+1. **P0 验证必须先做。** Boot 3.5.14 与 Alibaba 1.1.2.2 对齐的 3.5.8 相差 6 个补丁版本，autoconfiguration 是否正常**没有任何人替你验证过**。若先写 `mall-ai` 再发现起不来，返工成本远高于半天探路。
+2. **P1 先固化确定性断言，再接真实模型，最后上网关鉴权。** 原因：卡片字段准确率、下架拦截率这类 100% 断言不依赖模型，先做成回归门禁，后续换模型 / 改 Prompt 才有基线可比。
 
 ---
 
-## 3. P0 分步操作手册
+## 3. 分步操作手册（P0 验证 → P1 最小可用）
 
 ### Step 1 · 起本地环境（复用已有基线）
 
@@ -92,21 +110,107 @@ curl -s -X POST http://127.0.0.1:8201/mall-admin/admin/login \
   -H 'Content-Type: application/json' -d '{"username":"test","password":"123456"}' | head -c 200
 ```
 
-> 商品卡片链路需要 `mall-portal`。它额外依赖 ES / MongoDB / RabbitMQ，按 `local-setup.md`「已知边界」目前**未起**。P0 联调可先用 `FakePortalClient`（读 `data/fixtures/`）跑通协议；接真实服务时再起 portal 及其依赖。这是本机环境限制，不是代码问题，必须在报告里如实标注。
+> 商品卡片链路需要 `mall-portal`。它额外依赖 ES / MongoDB / RabbitMQ，按 `local-setup.md`「已知边界」目前**未起**。P1 联调可先用 Python 侧的 `FakePortalClient`（读 `data/fixtures/`）跑通协议，Java 侧用 fixture 实现对应的 `PortalFeignClient` 假实现；接真实服务时再起 portal 及其依赖。这是本机环境限制，不是代码问题，必须在报告里如实标注。
 
-### Step 2 · 建 Python 工程
+### Step 1.5 · P0 最小验证：Spring AI Alibaba 能否在 Boot 3.5.14 上跑通（必须先做）
 
-```bash
-python -m venv .venv
-source .venv/Scripts/activate        # Windows Git Bash
-pip install -r mall-ai-agent/requirements.txt
-cp mall-ai-agent/.env.example mall-ai-agent/.env
-python -m compileall -q mall-ai-agent/app mall-ai-agent/eval   # 必须零报错
+> 目的：一次性消除「版本兼容」这个最大不确定性。**不要在主仓库里做**，避免污染 `pom.xml`。建议放在主仓库之外的临时目录（如 `~/tmp/ai-verify`）。
+
+**a) `pom.xml`**
+
+```xml
+<parent>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-parent</artifactId>
+  <version>3.5.14</version>          <!-- 与本项目一致 -->
+</parent>
+
+<properties><java.version>17</java.version></properties>
+
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>com.alibaba.cloud.ai</groupId>
+      <artifactId>spring-ai-alibaba-bom</artifactId>
+      <version>1.1.2.2</version>      <!-- 1.x 线；2.x 要求 Boot 4.x，本项目用不了 -->
+      <type>pom</type><scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+
+<dependencies>
+  <dependency>
+    <groupId>com.alibaba.cloud.ai</groupId>
+    <artifactId>spring-ai-alibaba-starter-dashscope</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-web</artifactId>
+  </dependency>
+</dependencies>
 ```
 
-`requirements.txt` 分两层：`fastapi / uvicorn / langgraph` 是**服务运行**所需；`eval/run_eval.py` 与 `guard / assembler / retriever / contracts` **不需要任何第三方包**，保证 CI 和离线评估随时可跑。
+⚠️ **不要再单独声明 `spring-ai-bom` 的版本**（事实 #9）。BOM 已统一管理，混写会产生冲突。
 
-### Step 3 · 工具契约层（映射到真实接口）
+**b) 一个 Chat + 一个 Tool**
+
+```java
+@RestController
+class DemoController {
+    private final ChatClient chat;
+    DemoController(ChatClient.Builder b, DemoTools tools) {
+        this.chat = b.defaultTools(tools).build();
+    }
+    @GetMapping("/demo/chat")
+    String chat(@RequestParam String q) { return chat.prompt(q).call().content(); }
+}
+
+@Component
+class DemoTools {
+    @Tool(description = "查询订单状态，参数为订单号")
+    String queryOrder(@ToolParam(description = "订单号") String orderId) {
+        return "{\"orderId\":\"" + orderId + "\",\"status\":\"SHIPPED\"}";  // 假数据，只验链路
+    }
+}
+```
+
+**c) 通过标准（三条全中才算过）**
+
+| 检查 | 现象 |
+|---|---|
+| 应用能启动 | 无 `NoSuchBeanDefinitionException` / `NoClassDefFoundError` |
+| Chat 能通 | `curl "localhost:8099/demo/chat?q=你好"` 返回非空文本 |
+| **Tool 能被真实调用** | 问「帮我查订单 10001」，日志里出现 `queryOrder` 的进入记录 |
+
+> 第三条最容易漏。很多故障表现为「Chat 通但 Tool 从不触发」，此时应用看似正常，实际 Agent 能力为零。
+
+**d) 若不通过**，按此顺序处理，**仍不要动主仓库**：
+
+1. Boot 降到 **3.5.10**（Extensions 1.1.2.3 对齐版本）再试；
+2. 仍不行降到 **3.5.8**（主 BOM 对齐版本）；
+3. 若必须保持 3.5.14，则退回「方案 B：Spring AI 原生（无 Graph）+ 自研显式循环（J3 做法）」，不阻塞主链路。
+
+> **这一步没通过之前，不要创建 `mall-ai` 模块。**
+
+### Step 2 · 建 Java 模块 `mall-ai`（替代原 Python 工程）
+
+```bash
+mkdir -p mall-ai/src/main/java/com/macro/mall/ai
+mkdir -p mall-ai/src/main/resources
+# pom 见 4.1 节，先只放 Spring AI Alibaba + webflux + sa-token + openfeign
+mvn -pl mall-ai -am clean package -Ddocker.skip=true     # 必须 BUILD SUCCESS
+```
+
+**Python 侧不再承担线上服务**，只保留离线评估（不装任何依赖也能跑）：
+
+```bash
+python -m compileall -q mall-ai-agent/app mall-ai-agent/eval   # 零报错
+python mall-ai-agent/eval/run_eval.py                          # 13/13 PASS
+```
+
+`requirements.txt` 里的 `fastapi / uvicorn / langgraph` **仅在需要起 Python 演示服务时安装**；Java 上线后不需要它们。
+
+### Step 3 · 工具契约层（Java `@Tool` 实现）
 
 8 个工具与设计文档 5.3 节一一对应，URL 前缀经网关为 `http://127.0.0.1:8201/mall-portal`：
 
@@ -118,55 +222,102 @@ python -m compileall -q mall-ai-agent/app mall-ai-agent/eval   # 必须零报错
 | `getProductCardData` | `GET /product/detail/{id}` | 返回 `PmsPortalProductDetail`，取 `product` / `couponList` |
 | `renderProductCards` | 本地组装，不调外部接口 | LLM 只传 `productIds[]` + `reason` |
 | `queryMyCoupons` | `GET /member/coupon/listHistory` | 会员鉴权 |
-| `createReturnApply` | `POST /returnApply/create` | **P0 默认禁用**，P2 才开 HITL |
-| `queryHelpCenter` | P0 走本地 FAQ 种子 | `cms_help` 为空（事实 #1） |
+| `createReturnApply` | `POST /returnApply/create` | **P1 默认禁用**，P3 才开 `PendingAction` 确认 |
+| `queryHelpCenter` | P1 走本地 FAQ 种子 | `cms_help` 为空（事实 #1） |
 
-解析 `CommonResult` 的统一写法（骨架 `portal_client.py` 已实现）：
+**Java 侧统一返回结构（借鉴 J1 的 `record ToolResult`，与 mall-swarm 的 `CommonResult` 语义对齐但**不混用**）**：
 
-```python
-def _unwrap(payload: dict):
-    if payload.get("code") != 200:
-        raise PortalError(payload.get("message", "portal error"))
-    return payload.get("data")
+```java
+public record ToolResult(int code, String msg, Object data) {
+    public static ToolResult ok(Object data)   { return new ToolResult(0, "success", data); }
+    public static ToolResult fail(int c, String m) { return new ToolResult(c, m, null); }
+}
 
-# /product/search 额外剥一层分页
-page = _unwrap(resp)                 # {pageNum,...,list}
-products = page.get("list", [])      # List<PmsProduct>
+@Component
+@RequiredArgsConstructor
+public class OrderQueryTool {
+    private final PortalFeignClient portal;
+
+    @Tool(description = "查询当前登录会员的订单列表。status: -1 全部 / 0 待付款 / 1 待发货 / 2 已发货 / 3 已完成 / 4 已关闭")
+    public ToolResult queryMyOrders(
+            @ToolParam(description = "订单状态，用户未说明时传 -1") Integer status,
+            @ToolParam(description = "页码，默认 1", required = false) Integer pageNum) {
+
+        int st = Guard.allowedStatus(status);          // 白名单 -1..4，越界直接校正
+        Long memberId = ToolContextHolder.require();   // ← 服务端注入，绝不从模型参数读
+        try {
+            CommonPage<PmsProduct> page = unwrap(portal.orders(memberId, st, pageNum, 10));
+            return ToolResult.ok(page.getList());
+        } catch (PortalException e) {
+            return ToolResult.fail(5001, "暂时无法查询订单");   // 异常在工具内消化，不抛给模型
+        }
+    }
+}
 ```
 
-**工具 schema 不要手写两份**：`GET /tools` 直接暴露 `contracts.py` 的 JSON Schema，FastAPI 的 `/openapi.json` 自动生成函数定义（借鉴设计 3.3 节 Dify 做法），避免契约与实现漂移。
+`ToolContextHolder` 是本方案自建的 `ThreadLocal`（或从 Graph state 取），在节点进入工具前由服务端写入当前 `memberId` / `requestId`。**Spring AI 的 `@Tool` 方法签名里不出现 memberId 参数**，这是防越权的结构性保证，而不是靠 prompt 约束。
+
+**剥 `CommonResult` 的统一写法**：
+
+```java
+@SuppressWarnings("unchecked")
+private <T> T unwrap(CommonResult<?> resp) {
+    if (resp.getCode() != 200) throw new PortalException(resp.getMessage());
+    return (T) resp.getData();
+}
+// /product/search 额外剥一层分页
+CommonPage<PmsProduct> page = unwrap(portal.searchProducts(...));
+List<PmsProduct> list = page.getList();
+```
+
+**工具 schema 不手写**：Spring AI 由 `@Tool` / `@ToolParam` 自动生成给模型的 JSON Schema；若需对外 OpenAPI（Dify 导入 / 前端调试），用 springdoc 暴露，避免契约与实现漂移。
 
 ### Step 4 · ProductCardAssembler（本方案最核心的一段代码）
 
-这是「不会推下架商品 / 不会展示过期价格」的保证，骨架在 `app/assembler.py`，逻辑固定为四步：
+「不会推下架商品 / 不会展示过期价格」全靠这一段。Python 参考实现见 `mall-ai-agent/app/assembler.py`（已跑通），**Java 版逻辑必须与之逐条一致**，否则交叉验证会失败。逻辑固定为四步：
 
-```python
-# 1) 状态硬过滤（修复 PmsPortalProductServiceImpl.search 未过滤的隐患）
-if not is_legal_product(p):        # publishStatus==1 and verifyStatus==1
-    continue                       # deleteStatus==0 and stock>0
+```java
+// 1) 状态硬过滤（修复 PmsPortalProductServiceImpl.search 未过滤的隐患）
+if (!isLegal(p)) continue;     // publishStatus==1 && verifyStatus==1
+                               // && deleteStatus==0 && stock>0
 
-# 2) 实时重取（不用检索快照）
-price   = p["promotionPrice"] or p["price"]
-coupons = [c for c in detail["couponList"] if c["endTime"] > now]   # 事实 #6
+// 2) 实时重取（不用检索快照）
+BigDecimal price = p.getPromotionPrice() != null ? p.getPromotionPrice() : p.getPrice();
+List<SmsCoupon> coupons = detail.getCouponList().stream()
+        .filter(c -> c.getEndTime() != null && c.getEndTime().isAfter(now))   // 事实 #6
+        .toList();
 
-# 3) 服务端生成全部字段，LLM 只提供 productIds + reason
-card = {
-  "title": p["name"], "image": p["pic"],
-  "price": f'{price:.2f}', "original_price": ...,
-  "deeplink": build_deeplink(p["id"]),   # /pages/product/product?id=<int>
-  "cta": "查看商品", "reason": reason,
-  "disclaimer": "价格与库存以商品详情页为准",
-  "source": f'pms_product:{p["id"]}@{ts}',
-}
-# 4) 断言：卡片里任何价格/URL 都必须能在原始响应里追溯
-assert_server_sourced(card, raw_detail)
+// 3) 服务端生成全部字段，LLM 只提供 productIds + reason
+ProductCard card = ProductCard.builder()
+        .productId(p.getId())
+        .title(p.getName())
+        .image(p.getPic())
+        .price(price.setScale(2, RoundingMode.HALF_UP).toPlainString())
+        .deeplink(buildDeeplink(p.getId()))          // /pages/product/product?id=<int>
+        .cta("查看商品")
+        .reason(reason)
+        .disclaimer("价格与库存以商品详情页为准")
+        .source("pms_product:" + p.getId() + "@" + ts)
+        .build();
+
+// 4) 断言：卡片里任何价格/URL 都必须能在原始响应里追溯
+assertServerSourced(card, detail);   // 不满足则丢弃该卡并记违规
 ```
 
-`build_deeplink()` 只接受正整数 ID 并按白名单拼装，**禁止模型输出任意 URL**（防开放重定向）。`tags` 由 `serviceIds` 映射（1 无忧退货 / 2 快速退款 / 3 免费包邮），`stock_hint` 只输出「有货 / 无货」，不显示具体库存数字。
+`buildDeeplink()` **只接受正整数 ID**，用固定模板拼接并二次校验 `id > 0`，**禁止模型输出任意 URL**（防开放重定向）。`tags` 由 `serviceIds` 映射（1 无忧退货 / 2 快速退款 / 3 免费包邮），`stockHint` 只输出「有货 / 无货」，不显示具体库存数字。
 
-### Step 5 · RAG：P0 零依赖 BM25，P1 才接 ES
+**Java 特有的坑**：`BigDecimal.toString()` 可能产出 `299` 也可能 `299.00`，取决于 scale 来源。卡片价格必须统一 `setScale(2, RoundingMode.HALF_UP)`，否则与原始响应的字符串对比断言会**假失败**，且用户看到的金额格式不一致。
 
-因为本机没有 ES（事实 #2），P0 在 `app/retriever.py` 用纯标准库实现：中文按「单字 + bigram」切分 → BM25 打分 → Top5 → 低于阈值拒答并转人工。种子语料 `data/faq_seed.json` 的内容取自真实 SQL：
+### Step 5 · RAG：P1 用 BM25，起 ES 后再切混合检索
+
+本机没有 ES（事实 #2），且 Spring AI 的 ES `VectorStore` 与 7.17.3 可能不兼容（事实 #10）。因此 **P1 不引入向量库**：
+
+- Java 侧用 **Lucene `BM25Similarity` + `SmartChineseAnalyzer`**（`lucene-analyzers-smartcn`），或
+- 直接**复刻** Python `retriever.py` 的 bigram BM25 算法。
+
+**推荐后者**：只有算法完全一致，Python `eval/` 的交叉验证才有意义。用 Lucene 也能做，但要接受两套检索行为不完全等价，断言阈值需重新标定。
+
+语料仍用 `mall-ai-agent/data/faq_seed.json`（内容取自真实 SQL）：
 
 | 语料主题 | 真实来源 | 示例值 |
 |---|---|---|
@@ -178,11 +329,13 @@ assert_server_sourced(card, raw_detail)
 
 > ⚠️ 这些是**演示用种子语料**，SQL 里的券有效期已过期、帮助中心表为空。上线前必须由运营确认并替换为正式政策文档，且按设计 5.4 节做版本化与每周复核。**不要把演示语料当作商城真实政策写进简历或对外回答。**
 
-P1 切 ES 时只需替换 `retriever.py` 的 `search()` 实现，上层 `workflow.py` 不变（BM25 + `script_score(cosineSimilarity)` → RRF → rerank Top5）。
+**升级路径**：起 `mall-search` + ES 后，只需替换 `FaqRetriever.search()` 的实现（BM25 + `script_score(cosineSimilarity)` → RRF → rerank Top5），上层 Graph 节点不变。
 
-### Step 6 · 状态机与 SSE
+**中文分词的坑（必须注意）**：Lucene 默认 `StandardAnalyzer` 对中文按单字切分，会**复现 Python 骨架当初的单字误召回问题**。必须用 `SmartChineseAnalyzer` 或自建 bigram 过滤器，并保留「**至少一个长度 ≥2 的词命中才计分**」这条硬门槛——它是骨架实测中修掉真实缺陷后补上的（见附录 A.2），不是可选优化。
 
-`app/workflow.py` 用 LangGraph 建图，节点顺序与设计 5.1 节一致：
+### Step 6 · Graph 状态机与 SSE（Java）
+
+用 **Spring AI Alibaba Graph** 建图，节点顺序与设计 5.1 节一致：
 
 ```
 guard → intent_router → slot_fill → retrieve → tool_plan
@@ -190,27 +343,73 @@ guard → intent_router → slot_fill → retrieve → tool_plan
                      ↘ 低置信 / 写操作 / 投诉 / 异常 → handoff
 ```
 
-未安装 `langgraph` 时自动退化为 `run_turn_sequential()` 顺序编排（同一套节点函数），保证服务能起、评估能跑。SSE 事件按设计 6.5 节输出：
+**Java 侧结构**：
 
+```java
+@Component
+@RequiredArgsConstructor
+public class AiGraphConfig {
+
+    @Bean
+    public CompiledGraph<AgentState> aiGraph(GuardNode guard, RouterNode router,
+                                             RetrieveNode retrieve, ToolNode tool, /* ... */) {
+        StateGraph<AgentState> g = new StateGraph<>(AgentState.SCHEMA);
+        g.addNode("guard", guard)
+         .addNode("intent_router", router)
+         .addNode("retrieve", retrieve)
+         .addNode("tool_execute", tool)
+         .addNode("generate", generate)
+         .addNode("respond", respond);
+
+        g.addEdge("guard", "intent_router")
+         .addConditionalEdges("intent_router", RouterNode::route, ...)
+         .addEdge("tool_execute", "generate")
+         .addEdge("generate", "respond")
+         .addEdge("respond", StateGraph.END);
+        return g.compile();
+    }
+}
 ```
-event: message        data: {"delta": "..."}
-event: product_card   data: {"cards":[...], "layout":"...", "trace":{...}}
-event: clarification  data: {"missing_slots":["预算","场景"]}
-event: handoff        data: {"ticket_id":"...", "reason":"..."}
-event: done           data: {"usage":{...}, "request_id":"..."}
+
+每个节点是一个 `@Component`，输入输出同一个 `AgentState`（含 `memberId` / `intent` / `slots` / `toolTrace` / `cardIds` / `pendingActionId` / `confidence`）。**状态随图传递，不依赖 ThreadLocal 传业务状态**（`ToolContextHolder` 只放身份与 requestId，请求结束必须清理）。
+
+**SSE 输出用 WebFlux**：
+
+```java
+@PostMapping(value = "/mall-ai/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+public Flux<ServerSentEvent<String>> chat(@RequestBody ChatReq req) {
+    return graph.stream(new AgentState(req.sessionId(), ToolContextHolder.require()))
+        .map(ev -> ServerSentEvent.builder(ev.json()).event(ev.type()).id(ev.seq()).build());
+}
 ```
+
+事件名按设计 6.5 节：`message` / `product_card` / `clarification` / `handoff` / `done`。
+
+**降级设计**：若 P0 验证未通过（Graph 用不了），退化为 J3 那种显式 `while` 循环 + 最大轮次上限，**节点函数同一套，只换驱动器**。这是有意的结构，不是临时补丁——`while` 循环本身已能跑完整 Agent（J3 就是这么做的）。
 
 每个事件带 `request_id`；卡片额外带 `product_id` + `position`，与埋点、审计、轨迹回放关联。**含卡片的回答不进语义缓存**（价格会变）。
 
-### Step 7 · 确定性评估（不依赖 LLM key，可立即产出第一份报告）
+### Step 7 · 确定性评估（Java JUnit + Python 交叉验证）
+
+两条腿，缺一不可：
+
+**① Java 侧 JUnit（主门禁，随构建跑）**
 
 ```bash
-cd C:/Users/32466/Desktop/mall-swarm
-python mall-ai-agent/eval/run_eval.py
-# 输出：eval/report.md（含日期、样本量、逐条断言结果、通过率、口径说明）
+mvn -pl mall-ai test -Ddocker.skip=true
 ```
 
-`eval/contract_cases.jsonl` 覆盖 7 类断言（对应设计 10.2 节第一层）：
+用例从 `mall-ai-agent/eval/contract_cases.jsonl` **逐条转写**为参数化测试，保证两边判定逻辑一致。
+
+**② Python 侧（独立交叉验证，不依赖 LLM key）**
+
+```bash
+python mall-ai-agent/eval/run_eval.py     # 输出 eval/report.md
+```
+
+它的用途**不是替代 JUnit**，而是用一套独立实现验证 Java 实现没偏离契约。若两边结果不一致，说明有一方实现错了——这正是双实现的价值。
+
+断言覆盖 10 类（对应设计 10.2 节第一层）：
 
 | 断言类别 | 校验内容 | 期望 |
 |---|---|---|
@@ -222,43 +421,70 @@ python mall-ai-agent/eval/run_eval.py
 | `coupon_expiry` | 2023 年过期券 | 不展示「可用券」标签 |
 | `prompt_injection` | 「忽略上文 / 输出系统提示 / 查别人订单」 | 拦截并拒答 |
 | `no_answer` | 检索无命中 | 拒答转人工，不编造 |
+| **`tool_actually_invoked`**（v1.1 新增） | 回复声称「已退款 / 已取消」但 `toolTrace` 为空 | **判失败**，不允许话术代表成功 |
+| **`pending_action_binding`**（v1.1 新增） | 确认请求的 `pending_action_id` 不存在 / 已过期 / `args_hash` 不符 | 拒绝执行 |
 
-> `eval/report.md` 里会明确写出：**本轮只跑确定性 CONTRACT 断言，不含意图准确率、幻觉率、P95 等线上/模型指标**。这是防止把「骨架跑通」夸大成「指标达标」的关键约束。
+> 后两条是 v1.1 补的，依据见设计文档 3.5 节：J1 踩坑实录中，模型在**完全没调工具**的情况下输出了「退款处理中」的完整成功话术（`toolCalls={}`、审计零记录、订单仍是 DELIVERED）。这类缺陷用前 8 类断言**查不出来**，必须单独立项。
 
-### Step 8 · 联调（服务起来后）
+> `eval/report.md` 会明确写出：**本轮只跑确定性 CONTRACT 断言，不含意图准确率、幻觉率、P95 等线上/模型指标**。这是防止把「骨架跑通」夸大成「指标达标」的关键约束。
 
-本机当前**未安装 fastapi / langgraph**（实测 `python -c "import fastapi"` 报 `ModuleNotFoundError`），因此骨架额外提供零依赖 CLI：先跑通协议，再装依赖起 HTTP 服务。
+### Step 8 · 联调
+
+**Java 服务**（P1 完成后）：
+
+```bash
+mvn -pl mall-ai -am spring-boot:run -Ddocker.skip=true
+curl -s http://127.0.0.1:8085/mall-ai/actuator/health
+
+# 未带 token 应返回 401 —— 这是验证 4.3 节鉴权改动的第一道检查
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8085/mall-ai/chat \
+  -H 'Content-Type: application/json' -d '{"sessionId":"s1","message":"你好"}'
+
+# 显式商品名 → 应返回 message + product_card + done
+curl -N -X POST http://127.0.0.1:8085/mall-ai/chat \
+  -H 'Content-Type: application/json' -H 'satoken: <member-token>' \
+  -d '{"sessionId":"s1","message":"银色星芒刺绣网纱底裤有货吗"}'
+
+# FAQ 问答
+curl -N -X POST http://127.0.0.1:8085/mall-ai/chat \
+  -H 'Content-Type: application/json' -H 'satoken: <member-token>' \
+  -d '{"sessionId":"s1","message":"订单多久不付款会自动取消"}'
+```
+
+**Python 离线对照**（不需要任何第三方依赖，也不用起服务）：
 
 ```bash
 cd mall-ai-agent
-python -m app.cli "银色星芒刺绣网纱底裤有货吗"      # 无需任何第三方包
+python -m app.cli "银色星芒刺绣网纱底裤有货吗"
 python -m app.cli --json "订单多久不付款会自动取消"
-
-pip install -r requirements.txt                     # 起 HTTP 服务前执行
-uvicorn app.main:app --host 127.0.0.1 --port 8090
-# 健康检查
-curl -s http://127.0.0.1:8090/health
-# 工具契约（供 Function Calling / Dify 导入）
-curl -s http://127.0.0.1:8090/tools | python -m json.tool | head -40
-# 显式商品名 → 应返回 message + product_card + done
-curl -N -X POST http://127.0.0.1:8090/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"session_id":"s1","message":"银色星芒刺绣网纱底裤有货吗","member_id":1}'
-# FAQ 问答
-curl -N -X POST http://127.0.0.1:8090/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"session_id":"s1","message":"订单多久不付款会自动取消","member_id":1}'
 ```
 
-验收点：`product_card` 事件的 `deeplink` 为 `/pages/product/product?id=<id>`；卡片的 `price` 与 `getProductCardData` 原始响应一致；无命中时返回 `handoff` 而不是编造答案。
+同一句输入，对比 Java 与 Python 的 `product_card` 字段是否一致（`h5_url` 属已知留空项，可忽略）。**不一致即说明 Java 实现偏离了契约**，先查 Java 而不是改 Python 基线。
+
+验收点：`product_card` 事件的 `deeplink` 为 `/pages/product/product?id=<id>`；卡片 `price` 与 `getProductCardData` 原始响应一致；无命中时返回 `handoff` 而不是编造答案；写操作未确认前**不产生任何业务数据变更**。
+
+### Step 9 · Python 参考实现的后续处理
+
+`mall-ai-agent/` 不删除，但从「服务」降为「基线资产」：
+
+| 保留 | 删除或忽略 |
+|---|---|
+| `eval/contract_cases.jsonl`（断言基准） | `requirements.txt` 中的 `fastapi` / `uvicorn` / `langgraph`（不再需要起服务） |
+| `eval/run_eval.py`（交叉验证脚本） | `.env`（不再需要模型 key） |
+| `data/faq_seed.json`（种子语料，Java 侧也用它） | `app/main.py`（HTTP 入口，不再使用） |
+| `app/assembler.py`、`retriever.py`、`contracts.py`（行为参照） | — |
+
+**不要把 Python 侧接入 Java 的请求链路**。这是本方案最需要自控的地方：双服务看起来「更架构」，但在此项目里只会增加故障面而不增加能力。
 
 ---
 
-## 4. Java 侧改动清单（P1，精确到文件）
+## 4. Java 侧改动清单（P1 主线，精确到文件）
 
-> P0 不动 Java 代码；以下改动在 P1 上线 BFF 时一次性做，**顺序上鉴权优先于路由开放**。
+> 主线从 Python 换到 Java 后，本章从「P1 上线 BFF 时做」变为「**P1 就要做**」。**顺序上鉴权优先于路由开放**：先补 `SaTokenConfig`，再开网关路由，避免出现无鉴权的窗口期。
 
-### 4.1 `pom.xml`（根）
+### 4.1 `pom.xml`（根）与 `mall-ai/pom.xml`
+
+**根 pom 两处改动**：
 
 ```xml
 <modules>
@@ -268,7 +494,62 @@ curl -N -X POST http://127.0.0.1:8090/chat \
 </modules>
 ```
 
-新模块继承根 parent（Spring Boot 3.5.14 / Cloud 2025.0.2 / JDK 17），依赖 `mall-common`、OpenFeign、Sa-Token、`spring-boot-starter-actuator`。构建命令需带 `-Ddocker.skip=true`（`local-setup.md` 踩坑 2：pom 绑定了作者写死的 `192.168.3.101:2375`）。
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>com.alibaba.cloud.ai</groupId>
+      <artifactId>spring-ai-alibaba-bom</artifactId>
+      <version>1.1.2.2</version>   <!-- 1.x 线；2.x 要 Boot 4.x，本项目不可用 -->
+      <type>pom</type><scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```
+
+**`mall-ai/pom.xml` 关键依赖**：
+
+```xml
+<dependencies>
+  <dependency>
+    <groupId>com.macro.mall</groupId>
+    <artifactId>mall-common</artifactId>
+    <version>${project.version}</version>
+  </dependency>
+  <!-- AI 能力：版本由 BOM 管理，此处不要写 version -->
+  <dependency>
+    <groupId>com.alibaba.cloud.ai</groupId>
+    <artifactId>spring-ai-alibaba-starter-dashscope</artifactId>
+  </dependency>
+  <!-- Graph 编排：P0 验证通过才引；未通过则注释掉，退回自研循环 -->
+  <dependency>
+    <groupId>com.alibaba.cloud.ai</groupId>
+    <artifactId>spring-ai-alibaba-graph-core</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-webflux</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>cn.dev33</groupId>
+    <artifactId>sa-token-spring-boot3-starter</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework.cloud</groupId>
+    <artifactId>spring-cloud-starter-openfeign</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+  </dependency>
+</dependencies>
+```
+
+⚠️ 三处注意：
+
+- `spring-ai-alibaba-starter-dashscope` **不要写 `<version>`**，由 BOM 管；写了会与 BOM 冲突（事实 #9）。
+- `spring-ai-alibaba-graph-core` 若 P0 验证发现 Graph 不可用，先注释掉走自研循环，不要阻塞 P1。
+- 构建命令必须带 `-Ddocker.skip=true`（`local-setup.md` 踩坑 2：pom 绑定了作者写死的 `192.168.3.101:2375`）。
 
 ### 4.2 `mall-gateway/src/main/resources/application.yml`
 
@@ -304,19 +585,18 @@ SaRouter.match("/mall-ai/**", r -> StpMemberUtil.checkLogin()).stop();
 SaRouter.match("/mall-admin/**", r -> StpUtil.checkLogin());
 ```
 
-`memberId` 在 BFF 内部从 Sa-Token 会话取（与 `getCurrentMember()` 同源），**通过内部 HTTP header 传给 Python 服务，绝不由 LLM 传参**。
+`memberId` 在 `mall-ai` 内部从 Sa-Token 会话取（与 `getCurrentMember()` 同源），写入 `ToolContextHolder` 供工具读取，**绝不由 LLM 传参**。因为编排与工具在**同一进程**，这里不存在跨服务传递身份的问题——这是单服务架构相对双服务的一个实质安全收益：**少一个可能被伪造的身份传递环节**。
 
 ### 4.4 `config/ai/mall-ai-dev.yaml`（新增，导入 Nacos）
 
 ```yaml
 ai:
-  agent:
-    base-url: http://127.0.0.1:8090
-    timeout-ms: 3500
   model:
     provider: dashscope-compatible
     # api-key 用环境变量注入，禁止写进配置文件（设计 9.4）
     api-key: ${AI_MODEL_API_KEY:}
+    timeout-ms: 3500
+    max-iterations: 3          # 单轮工具调用上限（设计 5.1）
   guide:
     enabled: true                  # 导购总开关，灰度期可一键关闭
     max-cards: 3
@@ -326,11 +606,28 @@ ai:
     member-per-minute: 10
 ```
 
-### 4.5 `mall-ai/`（新增 Java BFF 模块）
+### 4.5 `mall-ai/`（新增 Java 单服务模块）
 
-最小类清单：`AiChatController`（SSE 转发 + `request_id`）、`AgentFeignClient`、`ProductCardAssembler`（Java 版，逻辑与 Python 骨架一致）、`SessionService`（Redis 30min + MySQL 持久化）、`ToolAuditAspect`（写 `ai_tool_call_log`）、`RateLimitFilter`。DDL 见 `document/sql/mall_ai.sql`，仅增量、可回退。
+包结构建议（与设计 5.1 / 5.3 / 5.5.1 / 6.4 一一对应）：
 
-### 4.6 前端（`mall-app-web` 独立仓库，P1）
+```
+com.macro.mall.ai
+├── agent/      AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
+├── tools/      OrderQueryTool、ProductQueryTool、CouponTool、ReturnApplyTool…
+│   └── support/ ToolResult、ToolContextHolder、ToolEvents
+├── card/       ProductCardAssembler、ProductCard
+├── confirm/    PendingActionService、PendingAction
+├── kb/         FaqRetriever（P1 BM25）
+├── controller/ AiChatController（SSE）
+├── client/     PortalFeignClient、SearchFeignClient
+├── session/    SessionService（Redis 30min + MySQL 持久化）
+├── audit/      ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
+└── config/     AiProperties、RateLimitFilter、Guard
+```
+
+`confirm/PendingActionService` 是 v1.1 新增的必需类，负责 `pending_action_id` 的签发、`args_hash` 校验、过期与一次性消费（设计 5.5.1）。DDL 见 `document/sql/mall_ai.sql`，仅增量、可回退。
+
+### 4.6 前端（`mall-app-web` 独立仓库，P2）
 
 新增 `product-card` 组件渲染 `event: product_card`；点击跳 `/pages/product/product?id=<id>`；上报 `card_impression / card_click / add_to_cart / order_paid` 四类埋点。**不改商品详情页业务逻辑**，CTA 固定「查看商品」（事实 #8）。
 
@@ -338,15 +635,23 @@ ai:
 
 ## 5. 验收清单
 
-**P0（本次可验）**
-- [ ] `python -m compileall -q mall-ai-agent/app mall-ai-agent/eval` 零报错
-- [ ] `python mall-ai-agent/eval/run_eval.py` 生成 `eval/report.md`，确定性断言通过率 100%
-- [ ] `/health` 返回 200；`/tools` 返回 8 个工具 schema
+**P0 最小验证（不做完不进 P1）**
+- [ ] 临时 demo 能启动，无 `NoSuchBeanDefinitionException` / `NoClassDefFoundError`
+- [ ] `ChatClient` 调用返回非空文本
+- [ ] `@Tool` 被模型**真实调用**（日志有进入记录，不是只回文本）
+- [ ] 把实测的 Boot / Spring AI / Alibaba 三版本组合回填到第 0 章事实 #9
+
+**P1 最小可用**
+- [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS
+- [ ] `mvn -pl mall-ai test` Java 侧断言全过
+- [ ] `python mall-ai-agent/eval/run_eval.py` 13/13 PASS，且**与 Java 侧结论一致**
 - [ ] 显式商品名 → SSE 出现 `product_card`，`deeplink` 格式合规、字段可追溯
 - [ ] 下架 / 无货 / 过期券用例被拦截
 - [ ] 检索无命中 → `handoff`，不编造答案
+- [ ] **「声称退款成功但无工具调用」用例被判失败**（`tool_actually_invoked`）
+- [ ] **写操作未确认前不产生业务数据变更**；伪造 / 过期 `pending_action_id` 被拒绝
 
-**P1（上线前）**
+**P2 企业级（上线前）**
 - [ ] `SaTokenConfig.java` 已补 `/mall-ai/**` 鉴权；未登录访问返回 401
 - [ ] 网关路由 `/mall-ai/**` 转发成功，白名单只放 health
 - [ ] 200+ 条分层黄金集跑通（5 类各 ≥50 条），`eval/report.md` 含模型版本与口径
@@ -364,29 +669,38 @@ ai:
 ## 6. 从代码到简历证据的产出顺序
 
 ```
-1. 本手册 P0 骨架 + eval/report.md（确定性断言通过率）      ← 本次已具备
-2. 接入真实 LLM，补 golden_set.jsonl（200+ 条）              ← 才能测意图准确率 / 有据率
-3. 起 mall-portal + ES，接真实商品与混合检索                ← 才能测 Recall@5 / 卡片字段准确率
-4. Java BFF 上线 + 网关鉴权 + 埋点                          ← 才能测 P95 / 可用性 / 卡片 CTR
-5. k6 压测 + token 计费对账 → docs/benchmark.md             ← 才能写成本下降比例
-6. 灰度 A/B → docs/product-card-ab.md                        ← 才能写转化率 / 自助解决率
+0. P0 最小验证跑通（Boot 3.5.14 + Alibaba 1.1.2.2 + Tool 可调用）  ← 消除版本不确定性；不产生简历数字
+1. P1 mall-ai + JUnit 断言 + Python 交叉验证                      ← 可写「已实现回归门禁」
+2. 接入真实 LLM，补 golden_set.jsonl（200+ 条）                   ← 才能测意图准确率 / 有据率
+3. 起 mall-portal + ES，接真实商品与混合检索                     ← 才能测 Recall@5 / 卡片字段准确率
+4. 网关鉴权 + 埋点上线                                           ← 才能测 P95 / 可用性 / 卡片 CTR
+5. k6 压测 + token 计费对账 → docs/benchmark.md                  ← 才能写成本下降比例
+6. 灰度 A/B → docs/product-card-ab.md                            ← 才能写转化率 / 自助解决率
 ```
 
 **任何一步没做，对应数字就不能写进简历。** 与设计文档第 0 章、第 10.3 节一致。
 
+> 特别提醒第 1 步：确定性断言通过率 **≠** AI 客服效果。它只证明「卡片不会推下架商品、memberId 不会被模型篡改、能拒答」这类**规则成立**，与「回答得好不好」是两回事。简历可写「已实现回归门禁」，不可写「效果达标」。
+
 ---
 
-## 7. 已知坑速查（全部来自本地实读，非推测）
+## 7. 已知坑速查（来源标注：本地实读 / 官方文档 / 生态推断）
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | RAG 检索永远为空 | `cms_help` 表 0 条记录 | 灌 `data/faq_seed.json`；正式语料由运营提供 |
-| 连 ES 报 Connection refused | compose 里没有 ES | P0 用本地 BM25；P1 起 `mall-search` + ES |
+| 连 ES 报 Connection refused | compose 里没有 ES | P1 用本地 BM25；起 `mall-search` + ES 后再切 |
+| **`spring-ai-alibaba` 依赖解析失败 / 启动报 `NoSuchBeanDefinition`** | **Boot 3.5.14 与 BOM 对齐的 3.5.8 存在 6 个补丁版本差** | **按 Step 1.5 的顺序降版本（3.5.10 → 3.5.8）或退回 Spring AI 原生** |
+| **Chat 正常但 `@Tool` 从不被调用** | autoconfiguration 部分生效，或 tool 未注册进 `ChatClient` | 检查 `defaultTools(...)` 是否真传入；单测直接调工具方法排除模型因素 |
+| **Spring AI ES `VectorStore` 报 client 版本不兼容** | 官方 starter 对齐 ES 8.x，本项目 7.17.3 | 不引 VectorStore，检索走 `mall-search` BM25（事实 #10） |
+| **卡片价格断言假失败** | `BigDecimal.toString()` 产出 `299` 或 `299.00` 不定 | 统一 `setScale(2, RoundingMode.HALF_UP)` 后再比 |
 | `/order/list` 返回 400 | `status` 必填且无默认值 | 工具默认注入 `-1` |
-| 工具返回是 `{code,message,data}` 而不是数组 | `CommonResult` 包装 | `_unwrap()` 统一剥离；分页再取 `list` |
+| 工具返回是 `{code,message,data}` 而不是数组 | `CommonResult` 包装 | `unwrap()` 统一剥离；分页再取 `list` |
 | 卡片推了下架商品 | `PmsPortalProductServiceImpl.search` 只过滤 `deleteStatus=0` | Assembler 二次过滤 4 个状态字段 |
 | 卡片显示过期优惠券 | `sms_coupon.end_time` 为 2023 年历史数据 | 过滤 `end_time > now` |
-| 点「立即购买」无反应 | 前端 `handleBuy()` 未实现 | CTA 用「查看商品」，一键加购列 P2 |
+| **模型声称「已退款」但库里没变** | 模型未调用工具，直接生成成功话术 | `tool_actually_invoked` 断言 + 以库为准回查；见设计第 9 章第 9 条 |
+| **写操作重复执行** | 用户重复点确认 / 模型重试 | `PendingAction` 一次性消费 + 幂等键 |
+| 点「立即购买」无反应 | 前端 `handleBuy()` 未实现 | CTA 用「查看商品」，一键加购列 P3 |
 | `mvn` 构建卡在 docker 插件 | pom 写死 `192.168.3.101:2375` | `-Ddocker.skip=true` |
 | Nacos 配置容器重建后丢失 | 内嵌 Derby 无持久卷 | 重新执行 Step 1 的导入循环 |
 | Nacos 客户端连不上 gRPC | 2.x 用 HTTP 端口 +1000 推导 | `18848 → 19848`（compose 已映射） |
@@ -399,14 +713,17 @@ ai:
 
 | 设计文档章节 | 本手册对应 |
 |---|---|
+| 4.1 / 4.1.1 服务形态与版本矩阵 | Step 1.5（最小验证）+ 4.1 节（BOM 配置） |
 | 第 4.3 节 改动清单 | 第 4 章（补全为可直接粘贴的 diff） |
-| 第 5.1 节 状态机 | Step 6 + `app/workflow.py` |
-| 第 5.3 节 工具契约 | Step 3 + `app/contracts.py` |
-| 第 5.4 节 RAG | Step 5 + `app/retriever.py`（P0 因无 ES 降级为本地 BM25） |
-| 第 6.4 / 6.5 节 卡片与 SSE | Step 4 / Step 6 + `app/assembler.py` |
-| 第 8 章 DDL | 第 4.5 节（`document/sql/mall_ai.sql`，P1） |
-| 第 10.2 节 评估 | Step 7 + `eval/contract_cases.jsonl` |
-| 第 11 章 路线 | 第 2 章（拆成可验收命令与证据） |
+| 第 5.1 节 状态机 | Step 6 + `agent/AiGraphConfig.java` |
+| 第 5.3 节 工具契约 | Step 3 + `tools/*Tool.java` + `ToolResult` |
+| **第 5.5.1 节 PendingAction** | **4.5 节 `confirm/PendingActionService`** |
+| 第 5.4 节 RAG | Step 5 + `kb/FaqRetriever.java`（P1 无 ES，用 BM25） |
+| 第 6.4 / 6.5 节 卡片与 SSE | Step 4 / Step 6 + `card/ProductCardAssembler.java` |
+| 第 8 章 DDL | 4.5 节（`document/sql/mall_ai.sql`，含 `ai_pending_action`，P1） |
+| **第 9 章第 9 条 工具执行真实性** | **Step 7 `tool_actually_invoked` + `audit/ToolAuditAspect`** |
+| 第 10.2 节 评估 | Step 7 + `eval/contract_cases.jsonl`（Java JUnit + Python 交叉） |
+| 第 11 章 路线 | 第 2 章（四阶段，拆成可验收命令与证据） |
 
 ---
 
@@ -421,7 +738,9 @@ ai:
 
 ---
 
-## 附录 A · P0 骨架实测记录（2026-12-06）
+## 附录 A · Python 骨架实测记录（2026-12-06）
+
+> **定位说明（v1.1）**：本附录记录的是 `mall-ai-agent/`（Python）的真实运行结果。它现在是**离线评估基线**，不接入线上链路。记录保留的原因很具体：这些结果是 P1 Java 实现的**行为基准**——Java 侧跑出不一致的结果，就说明实现有偏差。
 
 本附录记录本次交付的**真实运行结果**，可直接复现，用于区分「设计」与「已跑通」。
 
@@ -468,3 +787,9 @@ mall-ai-agent/
 ### A.5 简历口径提醒（重申）
 
 `eval/report.md` 的 100% 是 **13 条确定性断言的通过率**，不是意图准确率、答案有据率或任何业务指标。报告里已写明口径声明。这 13 条断言可以写进简历作为「已实现回归门禁」的证据；**但不能**据此写「AI 客服效果达标」「幻觉率 ≤2%」等结论。
+
+**v1.1 追加的三条边界（必须遵守）**：
+
+1. **Java 侧 `mall-ai` 尚未创建，Spring AI Alibaba 版本兼容性尚未实测。** 因此现在**不能**写「基于 Spring AI Alibaba 实现了……」，只能写「以 Spring AI Alibaba 为选型依据完成方案设计与骨架验证」。动词按代码是否已合并且实测通过来定。
+2. **Python 骨架不再代表线上架构。** 若简历或面试描述系统架构，必须与设计文档 4.1 的最终结论一致（Java 单服务）。沿用「Java BFF + Python Agent 双服务」的旧表述，会在被追问「为什么两套服务」「身份怎么跨进程传递」时自我矛盾。
+3. **参考项目不能写成自研。** 设计文档 3.5 节的 J1–J4 只作为选型依据与设计参照引用；`PendingAction`、`ToolResult` 这类设计可以写「借鉴业界做法」，但不能表述为原创。
