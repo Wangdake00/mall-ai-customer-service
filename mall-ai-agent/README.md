@@ -24,13 +24,9 @@ P0 阶段**可运行的工程框架**，实现：8 个工具契约（P1 线上�
 python eval/run_eval.py                 # 生成 eval/report.md
 python -m app.cli "银色星芒刺绣网纱底裤有货吗"
 python -m app.cli --json "订单多久不付款会自动取消"
-
-# 可选：起 HTTP 演示服务（需 pip install -r requirements.txt；线上不使用这条路径）
-python -m venv .venv && source .venv/Scripts/activate
-pip install -r requirements.txt
-uvicorn app.main:app --host 127.0.0.1 --port 8090
-curl -s http://127.0.0.1:8090/health
 ```
+
+> 本目录已按执行方案 Step 9 移除 HTTP 演示入口（`app/main.py`）及 `fastapi`/`uvicorn`/`langgraph` 三个服务依赖，不再起 HTTP 服务；线上 AI 客服由 Java 单服务 `mall-ai` 承载。
 
 ## 目录约定
 
@@ -38,8 +34,8 @@ curl -s http://127.0.0.1:8090/health
 app/
   config.py schemas.py contracts.py guard.py      # 零第三方依赖的纯函数层
   portal_client.py assembler.py retriever.py      # 零第三方依赖
-  state.py llm.py                                # 零第三方依赖
-  workflow.py main.py                            # 依赖 langgraph / fastapi，缺失时优雅降级
+  state.py llm.py                                 # 零第三方依赖
+  workflow.py                                     # 顺序编排（langgraph 可选，缺失时优雅降级）
 data/faq_seed.json        # 演示 FAQ 语料
 data/fixtures/products.json  # 离线联调商品 fixture（含下架/无货/未审核/过期券负例）
 eval/contract_cases.jsonl # 确定性断言用例
@@ -51,7 +47,7 @@ eval/run_eval.py          # 产出 eval/report.md
 ## 后续处理（与执行方案 Step 9 一致）
 
 1. **保留**：`eval/contract_cases.jsonl`、`eval/run_eval.py`、`data/faq_seed.json`、`app/assembler.py`、`app/retriever.py`、`app/contracts.py`、`app/guard.py` —— 它们是 Java 实现的行为基准。
-2. **不保留**：`requirements.txt` 中的 `fastapi` / `uvicorn` / `langgraph`、本地 `.env` —— Java 上线后不再需要。
+2. **已删除（Step 9 明文）**：`app/main.py`（HTTP 入口）、`requirements.txt` 中的 `fastapi`/`uvicorn`/`langgraph`（不再起服务）、`.env.example`（Java 用 application.yml 管配置）。
 3. **何时可整目录删除**：Java 侧 13 条 JUnit 断言全过、且与 Python 结论逐条一致之后。**在此之前不要删**，否则回归基线就没了。
 4. **永远不要把本目录接进 Java 的请求链路**。双服务看起来「更架构」，在此项目只会增加故障面而不增加能力（设计 4.1）。
 

@@ -1,8 +1,8 @@
-# 服务运行依赖（eval/ 与 app/guard|contracts|assembler|retriever 不需要任何第三方包）
-fastapi>=0.115,<1.0
-uvicorn>=0.30,<1.0
-langgraph>=0.2,<1.0
-
-# 可选：P1 接 ES 混合检索、模型评测时再装
-# elasticsearch>=7.17,<8
-# rank-bm25>=0.2.2
+# mall-ai-agent 离线评估基线——无第三方运行时依赖
+#
+# eval/ 与 app/ 的纯函数层（guard|contracts|assembler|retriever|portal_client|workflow 顺序编排）
+# 均不依赖任何第三方包，直接用 Python 标准库即可离线跑通（见 eval/README.md）。
+#
+# 原 fastapi / uvicorn / langgraph 三个「起 HTTP 演示服务」的依赖已按执行方案 Step 9 移除：
+# 线上 AI 客服由 Java 单服务 mall-ai 承载，本目录不再起 HTTP 服务。
+# 若仍想临时起演示服务，可自行 pip install fastapi uvicorn，但线上不使用这条路径。

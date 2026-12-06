@@ -1,9 +1,9 @@
 # mall-ai-agent · 确定性 CONTRACT 断言报告
 
-- 生成时间：2026-12-07 00:21:32 +0800
+- 生成时间：2026-12-07 02:09:48 +0800
 - 用例文件：`contract_cases.jsonl`，样本量 **13** 条
 - 通过：**13/13（100.0%）**
-- 环境：Python 3.13.14；LLM 模式 `stub`；Portal 模式 `fake`
+- 环境：Python 3.13.13；LLM 模式 `stub`；Portal 模式 `fake`
 
 ## 口径声明（重要）
 
