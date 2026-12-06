@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.3 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.4 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
+>
+> **v1.4 变更（P0 实测落地，2026-12-07）**：① P0 三条通过标准**全部实测通过**（Boot 3.5.14 + Spring AI 1.1.2 + Alibaba 1.1.2.3，DashScope `qwen-plus`，`@Tool` 真被调用）；② **修正事实 #9**——`spring-ai-alibaba-bom 1.1.2.2` 不管理 `starter-dashscope`，**必须同时 import `spring-ai-alibaba-extensions-bom 1.1.2.3`**，否则 POM 解析即失败；③ Step 1.5 / 4.1 的 pom 片段、验收清单、硬准入状态同步更新；④ 明确 P0 **未覆盖** Graph 与 WebFlux/SSE，留作 T2/T5 首日补验。
 >
 > **v1.3 变更（去冗余）**：① 新增「执行方案总览」（状态 / 四阶段关闭条件 / 三个硬准入 / T1–T7 / 不做清单）；② 删除 `docs/ai-customer-service-review.md`，其开发准入清单与任务序列迁入总览，B1–B6 结论已在设计 v1.3 各章节落地。
 >
@@ -30,14 +32,14 @@
 | 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
 | 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
 | 已交付资产 | `mall-ai-agent/` 离线基线，13 条确定性断言 **13/13 PASS**（`eval/report.md`） |
-| 未交付 | `mall-ai` Java 模块**尚未创建**；Spring AI Alibaba 1.1.2.2 在 Boot 3.5.14 上的兼容性**未实测** |
+| 未交付 | `mall-ai` Java 模块**尚未创建**；**P0 兼容性已实测通过**（2026-12-07，Boot 3.5.14 + Spring AI 1.1.2 + Alibaba 1.1.2.3，三条全中，见 Step 1.5） |
 | 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
 
 ### 四阶段与关闭条件
 
 | 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
 |---|---|---|---|
-| **P0 最小验证**（约半天） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
+| **P0 最小验证** ✅（2026-12-07 通过） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
 | **P1 最小可用**（当前起点） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
@@ -48,15 +50,15 @@
 
 | # | 条件 | 当前 | 阻塞谁 |
 |---|---|---|---|
-| 1 | **P0 最小验证通过** | ⬜ 未做 | 阻塞全部 P1 代码 |
-| 2 | 模型供应商与 key（DashScope 或兼容端点） | ⬜ 待你确认 | 阻塞 P1 的生成环节，不阻塞工具/卡片/鉴权 |
+| 1 | **P0 最小验证通过** | ✅ 已通过（2026-12-07，见 Step 1.5） | 不再阻塞 P1 代码 |
+| 2 | 模型供应商与 key（DashScope 或兼容端点） | ✅ 探针已用 `qwen-plus` 实测调通（`mall-ai` 另配专属 key，方式同 Step 1.5） | 不再阻塞 P1 的生成环节 |
 | 3 | FAQ 语料 owner + 工单通知渠道 | ⬜ 待你确认 | 不阻塞建表；语料默认「你维护 + 页面标注演示」 |
 
 ### 任务序列 T1–T7（按依赖排序，不要并行跳步）
 
 | # | 任务 | 完成定义 | 对应章节 |
 |---|---|---|---|
-| T1 | P0 最小验证 | 临时 demo 启动成功；Chat 返回非空；`queryOrder` 被真实调用；回填事实 #9 的实测版本组合 | Step 1.5 |
+| T1 | P0 最小验证 ✅ | 临时 demo 启动成功；Chat 返回非空；`queryOrder` 被真实调用；事实 #9 已回填实测组合（2026-12-07） | Step 1.5 |
 | T2 | 建 `mall-ai` 模块 + 双通道鉴权 | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
 | T3 | 4 个只读工具 | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
 | T4 | 卡片 Assembler + demo 页 | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
@@ -83,7 +85,7 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | 6 | `sms_coupon` 里样例券的 `end_time` 是 **2023-11-30**（本地 SQL 为历史数据） | 本地实读 | 卡片「可用券」标签若不过滤时间会展示**已过期券**，属于价格幻觉的一种 | `ProductCardAssembler` 对 `couponList` 加 `end_time > now` 过滤，券信息一律来自实时详情接口 |
 | 7 | 本机 Python **3.13.14**；Java 侧 JDK 17 / Spring Boot 3.5.14 | 本地实读 | Python 可直接跑评估；Java 模块需 Maven | `python eval/run_eval.py`；`mvn -Ddocker.skip=true` |
 | 8 | 前端 `handleBuy()` 只提示「暂时只支持从购物车下单！」；网关白名单已放行 `/mall-portal/product/**` | 本地 + GitHub 前端源码 | 卡片 CTA 不能写「立即购买」；商品类工具无需会员 token 即可调 | CTA 固定「查看商品」；深链 `/pages/product/product?id=` |
-| **9** | **Spring AI Alibaba 2.x 线要求 Boot 4.1/4.2；1.1.2.2 对齐的是 Spring AI 1.1.2 + Boot 3.5.8 / 3.5.10**（Extensions） | 官方版本文档，2026-12-06 | 本项目 Boot **3.5.14** 只能走 **1.x 线**，不能升 2.x | 用 `spring-ai-alibaba-bom 1.1.2.2` 统一管理，**不要再显式指定 Spring AI 版本** |
+| **9**（**已实测，2026-12-07 回填**） | **Boot 3.5.14 + Spring AI 1.1.2 + Extensions 1.1.2.3 实跑通过**（启动 / Chat 非空 / `@Tool` 被真调用，三条全中）。**修正两条原判断**：① `spring-ai-alibaba-bom 1.1.2.2` **不管理** `spring-ai-alibaba-starter-dashscope`（它只管 Graph / agent-framework / studio 等主线），只引它会直接 POM 解析失败：`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`；② 因此 **`extensions-bom 1.1.2.3` 是必需项**，不是可选优化。另：2.x 线要求 Boot 4.1/4.2，本项目无法升级 | 本机实测（探针 `ai-p0-probe-min`，JDK 21 运行时 / release 17） | `mall-ai` 必须**同时** import 两个 BOM：`spring-ai-alibaba-bom 1.1.2.2`（Graph 用）+ `spring-ai-alibaba-extensions-bom 1.1.2.3`（模型 starter 用）；Spring AI 核心由传递依赖锁定 `1.1.2`，**不要显式写版本** | 打开 `mall-ai/pom.xml` 时先对这两个 BOM 做一次 `mvn help:effective-pom` 自检 |
 | **10** | **Spring AI 官方 Elasticsearch `VectorStore` starter 通常对齐 ES 8.x client**，而本项目 `mall-search` 是 **7.17.3**（无原生 `_knn`） | 生态现状推断，**未实测** | 「引入 Spring AI 就能复用现有 ES」的假设**可能不成立** | P1 先不引入 Spring AI VectorStore，检索走 `mall-search` 的 BM25；确实需要向量时再评估自研适配器 |
 
 > 复现命令（在仓库根执行）：
@@ -100,7 +102,7 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 
 | 路径 | 语言 | 阶段 | 作用 |
 |---|---|---|---|
-| ⬜ `mall-ai/pom.xml` | Java | **P1 主线** | 新模块，继承根 parent；引入 `spring-ai-alibaba-bom 1.1.2.2`（事实 #9） |
+| ⬜ `mall-ai/pom.xml` | Java | **P1 主线** | 新模块，继承根 parent；引入 `spring-ai-alibaba-bom 1.1.2.2` + `spring-ai-alibaba-extensions-bom 1.1.2.3` 两个 BOM（事实 #9 实测） |
 | ⬜ `mall-ai/.../agent/AgentState.java`、`AiGraphConfig.java` | Java | P1 | Graph 状态定义与节点装配（设计 5.1） |
 | ⬜ `mall-ai/.../tools/support/ToolResult.java` | Java | P1 | 统一工具返回结构，异常不抛给模型（借鉴 J1 的 `record ToolResult`） |
 | ⬜ `mall-ai/.../tools/*Tool.java` | Java | P1 | **P1 只做 4 个只读工具**（订单列表 / 订单详情 / 商品搜索 / 商品详情），其余 4 个 P2（设计 5.3，范围冻结见设计 11.2） |
@@ -175,27 +177,45 @@ curl -s -X POST http://127.0.0.1:8201/mall-admin/admin/login \
 
 > 商品卡片链路需要 `mall-portal`。它额外依赖 ES / MongoDB / RabbitMQ，按 `local-setup.md`「已知边界」目前**未起**。P1 联调可先用 Python 侧的 `FakePortalClient`（读 `data/fixtures/`）跑通协议，Java 侧用 fixture 实现对应的 `PortalFeignClient` 假实现；接真实服务时再起 portal 及其依赖。这是本机环境限制，不是代码问题，必须在报告里如实标注。
 
-### Step 1.5 · P0 最小验证：Spring AI Alibaba 能否在 Boot 3.5.14 上跑通（必须先做）
+### Step 1.5 · P0 最小验证：Spring AI Alibaba 能否在 Boot 3.5.14 上跑通 ✅ **已通过（2026-12-07）**
 
-> 目的：一次性消除「版本兼容」这个最大不确定性。**不要在主仓库里做**，避免污染 `pom.xml`。建议放在主仓库之外的临时目录（如 `~/tmp/ai-verify`）。
+> **状态：通过。** 三条通过标准全中，实测版本组合与命令见下方「c) 实测结果」。**P1 可以开工。**
+>
+> 目的：一次性消除「版本兼容」这个最大不确定性。**不要在主仓库里做**，避免污染 `pom.xml`。探针在主仓库之外：
+> - `C:\Users\32466\AppData\Local\Temp\ai-p0-probe\` —— 首版探针（import 三个 BOM：`spring-ai-bom 1.1.2` + `spring-ai-alibaba-bom 1.1.2.2` + `spring-ai-alibaba-extensions-bom 1.1.2.3`），三条全中；
+> - `C:\Users\32466\AppData\Local\Temp\ai-p0-probe-min\` —— 最小写法（只 import 后两个 BOM），三条同样全中，**它就是 `mall-ai` 应该抄的那份 pom**。
+>
+> **API Key 按项目区分注入**（不同项目不同 key，勿用全局系统环境变量）：在探针项目 `src/main/resources/` 下新建 `application-local.yml` 写入专属 key，并用 `local` profile 启动：
+> ```bash
+> mvn spring-boot:run -Dspring-boot.run.profiles=local
+> ```
+> `application-local.yml` 已被该项目的 `.gitignore` 忽略，不进 git。以后 `mall-ai` 模块照同样套路另建自己的 `application-local.yml`。
 
-**a) `pom.xml`**
+**a) `pom.xml`（已按实测修正：必须两个 BOM）**
 
 ```xml
 <parent>
   <groupId>org.springframework.boot</groupId>
   <artifactId>spring-boot-starter-parent</artifactId>
-  <version>3.5.14</version>          <!-- 与本项目一致 -->
+  <version>3.5.14</version>          <!-- 与本项目一致；实测可用 -->
 </parent>
 
 <properties><java.version>17</java.version></properties>
 
 <dependencyManagement>
   <dependencies>
+    <!-- 主线 BOM：管 graph-core / agent-framework 等（P1 的 Graph 从这里来） -->
     <dependency>
       <groupId>com.alibaba.cloud.ai</groupId>
       <artifactId>spring-ai-alibaba-bom</artifactId>
-      <version>1.1.2.2</version>      <!-- 1.x 线；2.x 要求 Boot 4.x，本项目用不了 -->
+      <version>1.1.2.2</version>
+      <type>pom</type><scope>import</scope>
+    </dependency>
+    <!-- Extensions BOM：管 spring-ai-alibaba-starter-dashscope —— 缺了它直接 POM 解析失败 -->
+    <dependency>
+      <groupId>com.alibaba.cloud.ai</groupId>
+      <artifactId>spring-ai-alibaba-extensions-bom</artifactId>
+      <version>1.1.2.3</version>
       <type>pom</type><scope>import</scope>
     </dependency>
   </dependencies>
@@ -213,7 +233,8 @@ curl -s -X POST http://127.0.0.1:8201/mall-admin/admin/login \
 </dependencies>
 ```
 
-⚠️ **不要再单独声明 `spring-ai-bom` 的版本**（事实 #9）。BOM 已统一管理，混写会产生冲突。
+⚠️ **踩过的坑（实测）**：只引 `spring-ai-alibaba-bom 1.1.2.2` 会在构建最早期就失败——`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`。该 starter 归属 **extensions** 线（1.1.2.3），不在主线 BOM 里。
+⚠️ **不要再显式声明 Spring AI 版本**：实测未 import `spring-ai-bom` 时，`spring-ai-*` 仍由传递依赖锁在 `1.1.2`；显式 import `spring-ai-bom 1.1.2` 也可跑（首版探针即如此），但非必需，且容易被误以为要手写版本。
 
 **b) 一个 Chat + 一个 Tool**
 
@@ -221,39 +242,60 @@ curl -s -X POST http://127.0.0.1:8201/mall-admin/admin/login \
 @RestController
 class DemoController {
     private final ChatClient chat;
+    private final DemoTools tools;
     DemoController(ChatClient.Builder b, DemoTools tools) {
-        this.chat = b.defaultTools(tools).build();
+        this.chat = b.build();
+        this.tools = tools;
     }
-    @GetMapping("/demo/chat")
-    String chat(@RequestParam String q) { return chat.prompt(q).call().content(); }
+    @GetMapping("/probe/chat")
+    String chat(@RequestParam String q) {
+        return chat.prompt().user(q).tools(tools).call().content();   // 探针实测写法
+    }
 }
 
 @Component
 class DemoTools {
+    private volatile int callCount = 0;
     @Tool(description = "查询订单状态，参数为订单号")
     String queryOrder(@ToolParam(description = "订单号") String orderId) {
-        return "{\"orderId\":\"" + orderId + "\",\"status\":\"SHIPPED\"}";  // 假数据，只验链路
+        callCount++;
+        return "{\"orderId\":\"" + orderId + "\",\"status\":\"DELIVERED\"}";  // 假数据，只验链路
     }
+    int getCallCount() { return callCount; }
 }
 ```
 
-**c) 通过标准（三条全中才算过）**
+> `@Tool` 必须在**每次调用时**挂到 prompt 上（`.tools(...)`），否则 Spring AI 不会把工具 schema 发给模型——这是「Chat 通但 Tool 从不动」的常见原因。
 
-| 检查 | 现象 |
-|---|---|
-| 应用能启动 | 无 `NoSuchBeanDefinitionException` / `NoClassDefFoundError` |
-| Chat 能通 | `curl "localhost:8099/demo/chat?q=你好"` 返回非空文本 |
-| **Tool 能被真实调用** | 问「帮我查订单 10001」，日志里出现 `queryOrder` 的进入记录 |
+**c) 通过标准与实测结果（三条全中）**
 
-> 第三条最容易漏。很多故障表现为「Chat 通但 Tool 从不触发」，此时应用看似正常，实际 Agent 能力为零。
+| 检查 | 标准 | 2026-12-07 实测 |
+|---|---|---|
+| ① 应用能启动 | 无 `NoSuchBeanDefinitionException` / `NoClassDefFoundError` | ✅ `Tomcat started on port 8099`，`Started ProbeApplication in 3.279 seconds`，激活 profile `local` |
+| ② Chat 返回非空 | `curl "localhost:8099/probe/chat?q=..."` 有文本 | ✅ `帮我查订单10001的状态` → 「订单号 10001 的状态是：已发货（DELIVERED）。」，HTTP 200，**2.78s** |
+| ③ **Tool 真被调用** | `curl "localhost:8099/probe/tool-count"` 从 0 → 1 | ✅ 同一轮对话后返回 **1** |
 
-**d) 若不通过**，按此顺序处理，**仍不要动主仓库**：
+**实测版本组合（回填事实 #9）**：JDK **21.0.11**（运行时，`maven.compiler.release=17`）× Spring Boot **3.5.14**（Tomcat 10.1.54）× Spring AI **1.1.2** × Spring AI Alibaba **1.1.2.3**（`spring-ai-alibaba-starter-dashscope`）× 模型 `qwen-plus`（DashScope 官方端点）。
+
+> 复现命令（探针目录内）：
+> ```bash
+> mvn spring-boot:run -Dspring-boot.run.profiles=local
+> curl -G --data-urlencode "q=帮我查订单10001的状态" http://localhost:8099/probe/chat
+> curl http://localhost:8099/probe/tool-count     # 期望 1
+> ```
+> 换机器时若 Maven 报 `present in the local repository, but cached from a remote repository ID that is unavailable`，是本地仓库 `_remote.repositories` 里记录的仓库 id 与当前 `settings.xml` 镜像 id 不一致（本机镜像 id 由 `aliyunmaven` 改成 `aliyun-maven`），联网跑一次 `mvn` 或清掉对应 `_remote.repositories` 即可，与本项目代码无关。
+
+**d) 未覆盖到的东西（P1 前两件事要补验）**
+
+1. **Graph（`spring-ai-alibaba-graph-core`）没在 P0 验证**：本轮只验了 `ChatClient` + `@Tool` + DashScope 自动装配。Graph 的 `StateGraph` / `CompiledGraph` 留到 T5，建议在 T2 建模块当天先写 10 行最小 Graph 编译一次。
+2. **WebFlux / SSE 没验**：探针用的是 `spring-boot-starter-web`（Servlet），而 Step 6 的 SSE 走 WebFlux。两者可共存，但 `mall-ai` 里别同时无脑引两个 starter。
+3. **`@Tool` 的调用计数只证明「模型请求了工具且工具被执行」**，不证明参数解析在复杂 schema（对象/枚举/列表）下也正确——这留给 T3 的契约用例。
+
+**e) 若以后换版本导致不通过**，按此顺序处理，**仍不要动主仓库**：
 
 1. Boot 降到 **3.5.10**（Extensions 1.1.2.3 对齐版本）再试；
 2. 仍不行降到 **3.5.8**（主 BOM 对齐版本）；
 3. 若必须保持 3.5.14，则退回「方案 B：Spring AI 原生（无 Graph）+ 自研显式循环（J3 做法）」，不阻塞主链路。
-
-> **这一步没通过之前，不要创建 `mall-ai` 模块。**
 
 ### Step 2 · 建 Java 模块 `mall-ai`（替代原 Python 工程）
 
@@ -633,10 +675,18 @@ python -m app.cli --json "订单多久不付款会自动取消"
 ```xml
 <dependencyManagement>
   <dependencies>
+    <!-- 主线：graph-core / agent-framework（P1 的 Graph 用这个） -->
     <dependency>
       <groupId>com.alibaba.cloud.ai</groupId>
       <artifactId>spring-ai-alibaba-bom</artifactId>
       <version>1.1.2.2</version>   <!-- 1.x 线；2.x 要 Boot 4.x，本项目不可用 -->
+      <type>pom</type><scope>import</scope>
+    </dependency>
+    <!-- Extensions：管 spring-ai-alibaba-starter-dashscope，缺了它 POM 解析直接失败（事实 #9 实测） -->
+    <dependency>
+      <groupId>com.alibaba.cloud.ai</groupId>
+      <artifactId>spring-ai-alibaba-extensions-bom</artifactId>
+      <version>1.1.2.3</version>
       <type>pom</type><scope>import</scope>
     </dependency>
   </dependencies>
@@ -683,8 +733,8 @@ python -m app.cli --json "订单多久不付款会自动取消"
 
 ⚠️ 三处注意：
 
-- `spring-ai-alibaba-starter-dashscope` **不要写 `<version>`**，由 BOM 管；写了会与 BOM 冲突（事实 #9）。
-- `spring-ai-alibaba-graph-core` 若 P0 验证发现 Graph 不可用，先注释掉走自研循环，不要阻塞 P1。
+- `spring-ai-alibaba-starter-dashscope` **不要写 `<version>`**，由 **extensions-bom 1.1.2.3** 管；只引主线 `spring-ai-alibaba-bom` 会报 `dependencies.dependency.version ... is missing`（事实 #9 实测，2026-12-07）。
+- `spring-ai-alibaba-graph-core` 由主线 BOM 管版本，但 **P0 未验证过 Graph**（只验了 ChatClient + `@Tool`）。先写 10 行最小 `StateGraph` 编译一次再铺开；若不可用则注释掉走自研循环，不要阻塞 P1。
 - 构建命令必须带 `-Ddocker.skip=true`（`local-setup.md` 踩坑 2：pom 绑定了作者写死的 `192.168.3.101:2375`）。
 
 ### 4.2 `mall-gateway/src/main/resources/application.yml`
@@ -794,11 +844,11 @@ com.macro.mall.ai
 
 ## 5. 验收清单
 
-**P0 最小验证（不做完不进 P1）**
-- [ ] 临时 demo 能启动，无 `NoSuchBeanDefinitionException` / `NoClassDefFoundError`
-- [ ] `ChatClient` 调用返回非空文本
-- [ ] `@Tool` 被模型**真实调用**（日志有进入记录，不是只回文本）
-- [ ] 把实测的 Boot / Spring AI / Alibaba 三版本组合回填到第 0 章事实 #9
+**P0 最小验证（不做完不进 P1）——✅ 2026-12-07 全过**
+- [x] 临时 demo 能启动，无 `NoSuchBeanDefinitionException` / `NoClassDefFoundError`（`Started ProbeApplication in 3.279 seconds`，端口 8099，profile `local`）
+- [x] `ChatClient` 调用返回非空文本（`帮我查订单10001的状态` → 「订单号 10001 的状态是：已发货（DELIVERED）。」，HTTP 200 / 2.78s）
+- [x] `@Tool` 被模型**真实调用**（同一轮对话后 `/probe/tool-count` = **1**）
+- [x] 把实测的 Boot / Spring AI / Alibaba 三版本组合回填到第 0 章事实 #9（Boot 3.5.14 / Spring AI 1.1.2 / Alibaba 1.1.2.3，JDK 21 运行时）
 
 **P1 最小可用**
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS

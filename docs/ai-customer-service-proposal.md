@@ -289,8 +289,8 @@ public ToolResult queryOrder(
 
 **两条硬约束**：
 
-- **不要混写版本**：用 `spring-ai-alibaba-bom` 统一管理依赖，不要再手动指定 Spring AI 版本，避免 BOM 与显式版本冲突。
-- **未实测项**：Alibaba 1.1.2.2 对齐 Boot **3.5.8**，本项目是 **3.5.14**（差 6 个补丁版本）。同 minor 线通常兼容，但 autoconfiguration 的条件注解**必须实测**。实施手册已新增「最小验证」步骤：一次 `ChatClient` 调用 + 一个 `@Tool`，跑通再进主项目。
+- **不要混写版本**：用 BOM 统一管理依赖，不要再手动指定 Spring AI 版本，避免 BOM 与显式版本冲突。
+- ~~**未实测项**~~ → **已实测（2026-12-07）**：Boot 3.5.14 + Spring AI 1.1.2 + Alibaba 1.1.2.3 在本机跑通（启动 / `ChatClient` 返回非空 / `@Tool` 真被调用）。**修正**：`spring-ai-alibaba-bom 1.1.2.2` 只管 Graph / agent-framework 等主线，`spring-ai-alibaba-starter-dashscope` 由 **`spring-ai-alibaba-extensions-bom 1.1.2.3`** 管，**两个 BOM 都要引**；只引前者会报 `dependencies.dependency.version ... is missing`。细节见实施手册事实 #9 与 Step 1.5。
 
 ### 4.2 架构图（v1.2：单服务版）
 
@@ -319,7 +319,7 @@ flowchart LR
 
 | 文件 | 改动 |
 |---|---|
-| `pom.xml`（根） | `<modules>` 增加 `mall-ai`；`<dependencyManagement>` 引入 `spring-ai-alibaba-bom 1.1.2.2`（**统一管理，勿再显式指定 Spring AI 版本**，见 4.1.1） |
+| `pom.xml`（根） | `<modules>` 增加 `mall-ai`；`<dependencyManagement>` 引入 `spring-ai-alibaba-bom 1.1.2.2` **与** `spring-ai-alibaba-extensions-bom 1.1.2.3`（前者管 Graph、后者管 dashscope starter；**勿再显式指定 Spring AI 版本**，见 4.1.1 与实施手册事实 #9） |
 | `mall-gateway/src/main/resources/application.yml` | 新增路由 `id: mall-ai` / `uri: lb://mall-ai` / `Path=/mall-ai/**` / `StripPrefix=1`；白名单放 `/mall-ai/chat`、`/mall-ai/demo/**`、`/mall-ai/actuator/health` 三条（**不要只放 health**，否则售前游客被 401） |
 | `SaTokenConfig.java` | **双通道鉴权**（v1.3 修正）：`/mall-ai/chat`、`/mall-ai/demo/**`、`/mall-ai/actuator/health` 进白名单（匿名可用）；其余 `/mall-ai/**` 用 `SaRouter.match("/mall-ai/**", r -> StpMemberUtil.checkLogin())`。**不要**对整段 `/mall-ai/**` 强制登录，否则售前游客被 401 挡死（2.2） |
 | `config/ai/mall-ai-dev.yaml` / `-prod.yaml`（新增） | 模型密钥、超时、特性开关、限流阈值、**商品推荐范围与卡片开关**（Nacos 动态刷新） |
@@ -787,7 +787,7 @@ docs/product-card-ab.md    # 商品卡片 A/B 对照报告（CTR / 加购转化�
 
 | 阶段 | 交付 | 验收（关闭条件） |
 |---|---|---|
-| **P0 最小验证** | 仓库外临时 demo：`spring-ai-alibaba-bom 1.1.2.2` 在 Boot 3.5.14 上 autoconfigure，一次 `ChatClient` + 一个 `@Tool` 真被调用 | 三条全中才继续；不通过先降版本（3.5.10 → 3.5.8）或退回 Spring AI 原生 |
+| **P0 最小验证** ✅ 2026-12-07 通过 | 仓库外临时 demo：Boot 3.5.14 + Spring AI 1.1.2 + Alibaba 1.1.2.3，`ChatClient` 返回非空 + `@Tool` 真被调用（实测见实施手册 Step 1.5） | 三条已全中；Graph 与 WebFlux/SSE 仍未验，留 T2/T5 首日补验 |
 | **P1 最小可用** | `mall-ai` 模块 + **双通道鉴权** + **4 个只读工具** + FAQ BM25 + Graph/SSE + **1 张卡片** + **demo 渲染页** + 13 条断言 + **留言工单最小闭环** | L1 功能验收全过（见下表）；不含 200 QPS / 99.9% |
 | **P2 企业级（简历主线）** | 网关路由 + 鉴权上线、8 工具、1+2 卡片、ES 混合检索、200+ 黄金集、小程序组件与埋点 A/B、限流熔断、审计看板 | L2 质量验收达标；L3 指标标"未验证"直到灰度跑出 |
 | **P3 进阶** | 实时坐席对接、一键加购、多智能体、知识自动更新、个性化推荐、模型蒸馏/SFT | 自助解决率 ≥70%（灰度 A/B） |
