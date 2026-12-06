@@ -11,7 +11,8 @@ target/
 .project
 
 # 本地运行时数据与日志（MySQL 数据目录/socket、服务日志与 pid）#
-data/
+# 只忽略仓库根目录的 data/；mall-ai-agent/data/ 是源码资产，需纳入版本控制
+/data/
 logs/
 *.log
 *.pid
@@ -19,10 +20,17 @@ logs/
 # 环境变量与密钥（禁止提交）#
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 application-local.yml
 application-local.yaml
+
+# Python #
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
 
 # 操作系统与编辑器 #
 .DS_Store
