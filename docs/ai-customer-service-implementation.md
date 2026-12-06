@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.1 ｜ 2026-12-06 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.2
+> 版本 v1.2 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。
+>
+> **v1.2 变更（产品评审落地，依据 `docs/ai-customer-service-review.md`）**：① **鉴权改双通道**——`/mall-ai/chat` 允许匿名，售前不再被 401 挡死；② **P1 范围冻结**为 4 个只读工具 + 1 张卡片 + demo 页，其余移到 P2；③ 新增 **Step 6.5 转人工最小闭环**（留言工单 + 五段式交接单 + bot-only 话术）；④ SSE 增 `login_required` 事件；⑤ 验收清单补匿名可用、AI 标识、工单可查、demo 页可见；⑥ 新增 AI 生成内容标识配置项。
 >
 > **v1.1 变更（架构方向同步，重要）**：设计文档 v1.2 把目标架构从「Java BFF + Python Agent 双服务」修正为「**纯 Java 单服务 `mall-ai`（Spring AI Alibaba 1.x + Graph）**」，依据是 4 个真实 Java 电商客服项目的核实结果（见设计文档 3.5 节）。本手册相应做三处结构性调整：
 > ① **新增「P0 最小验证」阶段**——先证明 `spring-ai-alibaba-bom 1.1.2.2` 能在 Boot **3.5.14** 上 autoconfigure 且 `@Tool` 可用，**再往主项目里加代码**；
@@ -45,10 +47,12 @@
 | ⬜ `mall-ai/pom.xml` | Java | **P1 主线** | 新模块，继承根 parent；引入 `spring-ai-alibaba-bom 1.1.2.2`（事实 #9） |
 | ⬜ `mall-ai/.../agent/AgentState.java`、`AiGraphConfig.java` | Java | P1 | Graph 状态定义与节点装配（设计 5.1） |
 | ⬜ `mall-ai/.../tools/support/ToolResult.java` | Java | P1 | 统一工具返回结构，异常不抛给模型（借鉴 J1 的 `record ToolResult`） |
-| ⬜ `mall-ai/.../tools/*Tool.java` | Java | P1 | 8 个 `@Tool`，映射真实 portal 接口（设计 5.3） |
+| ⬜ `mall-ai/.../tools/*Tool.java` | Java | P1 | **P1 只做 4 个只读工具**（订单列表 / 订单详情 / 商品搜索 / 商品详情），其余 4 个 P2（设计 5.3，范围冻结见设计 11.2） |
 | ⬜ `mall-ai/.../card/ProductCardAssembler.java` | Java | P1 | 状态过滤 + 实时字段 + 卡片组装（设计 6.4） |
-| ⬜ `mall-ai/.../confirm/PendingActionService.java` | Java | P1 | 写操作确认状态机（设计 5.5.1，借鉴 J3） |
+| ⬜ `mall-ai/.../confirm/PendingActionService.java` | Java | P2 | 写操作确认状态机（设计 5.5.1；P1 不开放写操作） |
 | ⬜ `mall-ai/.../controller/AiChatController.java` | Java | P1 | SSE 输出，WebFlux `Flux<ServerSentEvent>` |
+| ⬜ `mall-ai/src/main/resources/static/demo/chat.html` | 前端 | P1 | **最小渲染页**：读 SSE，渲染文本流 + 卡片 + `login_required`（不依赖独立前端仓库） |
+| ⬜ `mall-ai/.../handoff/HandoffService.java` | Java | P1 | 留言工单：落库 + 通知 + 五段式交接单 + bot-only 话术（设计 5.5.2） |
 | ⬜ `mall-ai/.../kb/FaqRetriever.java` | Java | P1 | P1 用 BM25（Lucene 或关键词匹配）；起 ES 后再切混合检索 |
 | ⬜ `mall-ai/.../audit/ToolAuditAspect.java` | Java | P1 | 写 `ai_tool_call_log`，含 `invoked` / `claimed_success`（设计第 9 章第 9 条） |
 | ⬜ `config/ai/mall-ai-dev.yaml` | Nacos | P1 | 模型密钥、导购开关、推荐范围白名单 |
@@ -76,7 +80,7 @@
 | 阶段 | 目标 | 关键任务 | 验收命令 | 简历证据 |
 |---|---|---|---|---|
 | **P0 最小验证**（v1.1 新增，约半天） | 证明 Spring AI Alibaba 1.1.2.2 能在 Boot 3.5.14 上跑通 | ① 仓库外临时 demo（不进主仓库）② 引入 `spring-ai-alibaba-bom` + DashScope starter ③ 一次 `ChatClient` 调用 ④ 一个 `@Tool` 被模型真实调用 | `mvn -Ddocker.skip=true compile`<br>`curl "localhost:8099/demo/chat?q=..."` | 无（探路阶段，不产生简历数字） |
-| **P1 最小可用**（当前起点） | `mall-ai` 跑通「显式商品名 → 1 张卡片 + 深链」与 FAQ 问答 | ① 建 `mall-ai` 模块 ② 8 个 `@Tool` ③ `ProductCardAssembler` ④ BM25 RAG ⑤ Graph + SSE ⑥ 用 Python `eval/` 交叉验证 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py` | `eval/report.md`（**仅含确定性断言通过率**，不是业务指标） |
+| **P1 最小可用**（当前起点） | `mall-ai` 跑通「详情页入口 → 匿名提问 → 1 张卡片 + 深链」与 FAQ 问答 | ① 建 `mall-ai` 模块 ② **双通道鉴权**（匿名 + 会员）③ **4 个只读 `@Tool`** ④ `ProductCardAssembler` ⑤ BM25 RAG ⑥ Graph + SSE ⑦ **demo 渲染页** ⑧ **留言工单最小闭环** ⑨ 用 Python `eval/` 交叉验证 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py` | `eval/report.md`（**仅含确定性断言通过率**，不是业务指标） |
 | **P2 企业级**（简历主线） | 网关鉴权 + 真实模型 + 灰度 | ① 第 4 章网关与鉴权改动 ② 接 LLM 与 ES 混合检索 ③ 200+ 黄金集 + LLM-as-Judge ④ 埋点 A/B ⑤ 压测与成本对账 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py --full` | `eval/report.md`（完整指标）<br>`docs/benchmark.md`<br>`docs/product-card-ab.md` |
 | **P3 进阶** | 写操作 HITL、一键加购、多智能体 | `PendingAction` 写操作、SKU 解析、知识自动更新 | 契约用例 + 人工抽检 | 自助解决率 / 转人工率 |
 
@@ -84,6 +88,7 @@
 
 1. **P0 验证必须先做。** Boot 3.5.14 与 Alibaba 1.1.2.2 对齐的 3.5.8 相差 6 个补丁版本，autoconfiguration 是否正常**没有任何人替你验证过**。若先写 `mall-ai` 再发现起不来，返工成本远高于半天探路。
 2. **P1 先固化确定性断言，再接真实模型，最后上网关鉴权。** 原因：卡片字段准确率、下架拦截率这类 100% 断言不依赖模型，先做成回归门禁，后续换模型 / 改 Prompt 才有基线可比。
+3. **P1 范围冻结：只做 4 个只读工具。** 不要把 8 个工具一次铺开。`queryMyCoupons`、`createReturnApply`、`queryHelpCenter`、`renderProductCards` 四个移到 P2；写操作在 P1 默认关闭。理由见设计 11.2 —— 先把「入口 → 匿名提问 → 卡片 → 深链」这条链路闭合，再扩能力。
 
 ---
 
@@ -212,7 +217,7 @@ python mall-ai-agent/eval/run_eval.py                          # 13/13 PASS
 
 ### Step 3 · 工具契约层（Java `@Tool` 实现）
 
-8 个工具与设计文档 5.3 节一一对应，URL 前缀经网关为 `http://127.0.0.1:8201/mall-portal`：
+工具契约共 8 个（**P1 只实现前 4 个只读工具**，其余 P2），与设计文档 5.3 节一一对应，URL 前缀经网关为 `http://127.0.0.1:8201/mall-portal`：
 
 | Tool | 真实请求 | 关键点 |
 |---|---|---|
@@ -222,8 +227,20 @@ python mall-ai-agent/eval/run_eval.py                          # 13/13 PASS
 | `getProductCardData` | `GET /product/detail/{id}` | 返回 `PmsPortalProductDetail`，取 `product` / `couponList` |
 | `renderProductCards` | 本地组装，不调外部接口 | LLM 只传 `productIds[]` + `reason` |
 | `queryMyCoupons` | `GET /member/coupon/listHistory` | 会员鉴权 |
-| `createReturnApply` | `POST /returnApply/create` | **P1 默认禁用**，P3 才开 `PendingAction` 确认 |
+| `createReturnApply` | `POST /returnApply/create` | **P1 默认禁用**，P2 才开 `PendingAction` 确认 |
 | `queryHelpCenter` | P1 走本地 FAQ 种子 | `cms_help` 为空（事实 #1） |
+
+**P1 只实现前 4 个只读工具**（`queryMyOrders` / `queryOrderDetail` / `searchProducts` / `getProductCardData`），其余 4 个 P2。
+
+**匿名 / 会员边界（v1.2 新增，对应设计 2.2）**：
+
+| 工具 | 匿名可用 | 说明 |
+|---|---|---|
+| `searchProducts`、`getProductCardData` | ✅ | 公开只读数据，与 `/mall-portal/product/**` 白名单一致 |
+| `queryMyOrders`、`queryOrderDetail`、`queryMyCoupons` | ❌ | 未登录命中 → 返回 `login_required`，**不返回 401** |
+| `createReturnApply` | ❌ | P1 关闭；P2 起走 `PendingAction` |
+
+身份解析用 `StpMemberUtil.getLoginIdDefaultNull()`（`StpMemberUtil.java:364` 真实存在），**可空**。匿名会话也要有 `session_id`，登录后把 `member_id` 绑到同一 session，避免用户登录后上下文丢失。
 
 **Java 侧统一返回结构（借鉴 J1 的 `record ToolResult`，与 mall-swarm 的 `CommonResult` 语义对齐但**不混用**）**：
 
@@ -376,18 +393,67 @@ public class AiGraphConfig {
 **SSE 输出用 WebFlux**：
 
 ```java
-@PostMapping(value = "/mall-ai/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+// 网关外部路径 /mall-ai/chat 经 StripPrefix=1 后到服务端为 /chat（与其他模块一致）
+@PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
 public Flux<ServerSentEvent<String>> chat(@RequestBody ChatReq req) {
     return graph.stream(new AgentState(req.sessionId(), ToolContextHolder.require()))
         .map(ev -> ServerSentEvent.builder(ev.json()).event(ev.type()).id(ev.seq()).build());
 }
 ```
 
-事件名按设计 6.5 节：`message` / `product_card` / `clarification` / `handoff` / `done`。
+事件名按设计 6.5 节：`message` / `product_card` / `clarification` / `handoff` / `done` / **`login_required`**（v1.2 新增）。
+
+`login_required` 用于匿名用户命中会员意图：带 `{"reason":"order_query","resume_token":"..."}`，前端弹登录，登录后带同一 `session_id` 重放该轮。**不要用 HTTP 401 表达"需要登录"**——SSE 已经建立，401 会让前端无法区分"会话失效"与"需要登录"。
 
 **降级设计**：若 P0 验证未通过（Graph 用不了），退化为 J3 那种显式 `while` 循环 + 最大轮次上限，**节点函数同一套，只换驱动器**。这是有意的结构，不是临时补丁——`while` 循环本身已能跑完整 Agent（J3 就是这么做的）。
 
 每个事件带 `request_id`；卡片额外带 `product_id` + `position`，与埋点、审计、轨迹回放关联。**含卡片的回答不进语义缓存**（价格会变）。
+
+### Step 6.5 · 转人工最小闭环：留言工单（v1.2 新增，P1 必做）
+
+> 事实：仓库没有人工坐席系统，前端也没有客服入口。如果只发 `handoff` 事件，用户会被转到一个没人接的地方。P1 必须先做到「有人能看到、用户能查到」。
+
+**链路**：
+
+```
+触发升级 → 生成 ticket_id → 落 ai_handoff_ticket → 发通知（邮件 / 企微 webhook）
+        → SSE handoff(ticket_id, eta, query_url) → 前端展示「已受理」
+用户查询 → GET /mall-ai/handoff/{ticketId} → 只返回本会话 / 本会员的工单
+```
+
+**交接单五段式**（`context_digest` 存 JSON，供人工直接读）：
+
+```json
+{
+  "user_request": "用户反馈订单 202612070001 一直未发货",
+  "collected": {"order_id": "202612070001", "member_id": 1, "slots": {}},
+  "system_findings": [{"tool": "queryOrderDetail", "code": 0, "summary": "待发货，已超 48h"}],
+  "escalation_reason": "同一问题连续 2 次未解决",
+  "recommended_next_step": "核对仓库库存后补发或协商退款"
+}
+```
+
+**`HandoffService` 关键约束**：
+
+```java
+public HandoffResult handoff(Long memberId, String sessionId, HandoffReason reason, String digestJson) {
+    String ticketId = "tk_" + IdUtil.fastSimpleUUID();
+    // 1) 落库：member_id 可空（匿名也能留言），session_id 必填
+    // 2) 通知：邮件 / 企微 webhook，失败只记 notify_status，不影响用户拿到 ticket_id
+    // 3) 返回 eta（服务时间 2h / 非服务时间次日 12:00），不承诺"立刻有人"
+    return new HandoffResult(ticketId, eta, "/mall-ai/handoff/" + ticketId);
+}
+```
+
+**bot-only 话术（无人在线时必须用）**：
+
+> 「已记录你的问题（工单号 tk_xxx）。当前为非服务时间，我们会在下一个工作日 12:00 前回复。你可以用工单号随时查询进度。」
+
+**禁止**：「正在为您转接人工，请稍候」——没有坐席时这是假承诺。
+
+**频控**：同一会话连续两轮不主动提供转人工；用户明确说「转人工」则立即执行。工单查询必须校验 `member_id` 或 `session_id` 归属，防止遍历 `tk_` 前缀读他人信息。
+
+**DDL 最小字段**：`ticket_id` / `session_id` / `member_id`(nullable) / `reason` / `context_digest`(JSON) / `status`(OPEN/CLOSED) / `notify_status` / `created_at` / `closed_at`。
 
 ### Step 7 · 确定性评估（Java JUnit + Python 交叉验证）
 
@@ -434,21 +500,33 @@ python mall-ai-agent/eval/run_eval.py     # 输出 eval/report.md
 
 ```bash
 mvn -pl mall-ai -am spring-boot:run -Ddocker.skip=true
-curl -s http://127.0.0.1:8085/mall-ai/actuator/health
+# 直连服务用「服务路径」（无 /mall-ai 前缀）；经网关 8201 时才是 /mall-ai/chat
+curl -s http://127.0.0.1:8085/actuator/health
 
-# 未带 token 应返回 401 —— 这是验证 4.3 节鉴权改动的第一道检查
-curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8085/mall-ai/chat \
-  -H 'Content-Type: application/json' -d '{"sessionId":"s1","message":"你好"}'
+# ① 匿名可用：不带 token 问 FAQ，应 200 且 SSE 有 message/done（不是 401）
+curl -N -X POST http://127.0.0.1:8085/chat \
+  -H 'Content-Type: application/json' -d '{"sessionId":"s-anon","message":"订单多久不付款会自动取消"}'
 
-# 显式商品名 → 应返回 message + product_card + done
-curl -N -X POST http://127.0.0.1:8085/mall-ai/chat \
-  -H 'Content-Type: application/json' -H 'satoken: <member-token>' \
+# ② 匿名命中会员意图：应返回 login_required 事件，且不泄露任何订单数据
+curl -N -X POST http://127.0.0.1:8085/chat \
+  -H 'Content-Type: application/json' -d '{"sessionId":"s-anon","message":"我的订单到哪了"}'
+
+# ③ 会员专属路径未登录：应被网关拒绝（验证 4.3 节双通道鉴权）
+# 经网关：http://127.0.0.1:8201/mall-ai/handoff/tk_test
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8085/handoff/tk_test
+
+# ④ demo 渲染页（浏览器打开，能看卡片与免责声明）
+open http://127.0.0.1:8085/demo/chat   # 经网关为 /mall-ai/demo/chat
+
+# ⑤ 显式商品名（匿名也应能出卡）→ 应返回 message + product_card + done
+curl -N -X POST http://127.0.0.1:8085/chat \
+  -H 'Content-Type: application/json' \
   -d '{"sessionId":"s1","message":"银色星芒刺绣网纱底裤有货吗"}'
 
-# FAQ 问答
-curl -N -X POST http://127.0.0.1:8085/mall-ai/chat \
+# ⑥ 会员查订单（带 token）
+curl -N -X POST http://127.0.0.1:8085/chat \
   -H 'Content-Type: application/json' -H 'satoken: <member-token>' \
-  -d '{"sessionId":"s1","message":"订单多久不付款会自动取消"}'
+  -d '{"sessionId":"s1","message":"我的订单到哪了"}'
 ```
 
 **Python 离线对照**（不需要任何第三方依赖，也不用起服务）：
@@ -564,28 +642,41 @@ python -m app.cli --json "订单多久不付款会自动取消"
                 - StripPrefix=1
 ```
 
-`secure.ignore.urls` **只**增加健康检查一条：
+`secure.ignore.urls` 增加三条（v1.2 修正：**不能只放健康检查**，否则售前游客会被 401）：
 
 ```yaml
+      - "/mall-ai/chat"              # 匿名对话入口（售前 FAQ / 导购）
+      - "/mall-ai/demo/**"           # 最小渲染页，仅本地/演示环境
       - "/mall-ai/actuator/health"
 ```
 
-其余 `/mall-ai/**` 一律走会员鉴权。白名单配置类为 `IgnoreUrlsConfig.java`（`@ConfigurationProperties(prefix="secure.ignore")`），`SaReactorFilter.setExcludeList(...)` 直接读取，改 yml 即可生效。
+其余 `/mall-ai/**` 一律走会员鉴权（如 `/mall-ai/handoff/**`、管理接口）。白名单配置类为 `IgnoreUrlsConfig.java`（`@ConfigurationProperties(prefix="secure.ignore")`），`SaReactorFilter.setExcludeList(...)` 直接读取，改 yml 即可生效。
+
+⚠️ 匿名入口必须**按 IP / device 限流**（建议 20 次/分钟），否则会被刷模型成本。网关层限流与 `mall-ai` 内 `RateLimitFilter` 双层都要配，不能只依赖其中一层。
 
 ### 4.3 `mall-gateway/src/main/java/com/macro/mall/config/SaTokenConfig.java` ⚠️ 必须改
 
-现有 `setAuth` 里只有 `/mall-portal/**` 与 `/mall-admin/**` 两条规则。**不补这条，新服务就是无鉴权裸奔**（设计文档第 9 章红线）：
+现有 `setAuth` 里只有 `/mall-portal/**` 与 `/mall-admin/**` 两条规则。
+
+**v1.2 修正**：不要写成整段 `SaRouter.match("/mall-ai/**", r -> StpMemberUtil.checkLogin())`。那会把未登录的售前用户直接挡在 401，而售前 FAQ 与商品导购正是转化最高的场景（设计 2.2）。正确写法是**会员路径鉴权、匿名路径放行**：
 
 ```java
 // 登录认证：商城前台会员认证
 SaRouter.match("/mall-portal/**", r -> StpMemberUtil.checkLogin()).stop();
-// 登录认证：AI 客服（新增，必须在管理后台规则之前）
-SaRouter.match("/mall-ai/**", r -> StpMemberUtil.checkLogin()).stop();
+
+// 登录认证：AI 客服（新增）——仅会员专属路径鉴权
+// /mall-ai/chat 等匿名路径已进 secure.ignore.urls，这里再显式排除，防止后续改白名单时误伤
+SaRouter.match("/mall-ai/**")
+        .notMatch("/mall-ai/chat", "/mall-ai/demo/**", "/mall-ai/actuator/health")
+        .check(r -> StpMemberUtil.checkLogin());
+
 // 登录认证：管理后台用户认证
 SaRouter.match("/mall-admin/**", r -> StpUtil.checkLogin());
 ```
 
-`memberId` 在 `mall-ai` 内部从 Sa-Token 会话取（与 `getCurrentMember()` 同源），写入 `ToolContextHolder` 供工具读取，**绝不由 LLM 传参**。因为编排与工具在**同一进程**，这里不存在跨服务传递身份的问题——这是单服务架构相对双服务的一个实质安全收益：**少一个可能被伪造的身份传递环节**。
+`memberId` 在 `mall-ai` 内部从 Sa-Token 会话取（与 `getCurrentMember()` 同源），写入 `ToolContextHolder` 供工具读取，**绝不由 LLM 传参**。匿名请求用 `StpMemberUtil.getLoginIdDefaultNull()` 取可选身份（真实存在，`StpMemberUtil.java:364`），返回 `null` 不代表请求非法。因为编排与工具在**同一进程**，不存在跨服务传递身份的问题——这是单服务相对双服务的一个实质安全收益：**少一个可能被伪造的身份传递环节**。
+
+`ToolContextHolder` 必须在请求结束（含 SSE 完成 / 异常 / 超时）时 `remove()`，否则线程复用会把上一个用户的 `memberId` 带给下一个请求——这在 WebFlux 下尤其危险，不要用普通 `ThreadLocal`，用 Reactor Context 或 `Sinks` 生命周期回调清理。
 
 ### 4.4 `config/ai/mall-ai-dev.yaml`（新增，导入 Nacos）
 
@@ -599,11 +690,21 @@ ai:
     max-iterations: 3          # 单轮工具调用上限（设计 5.1）
   guide:
     enabled: true                  # 导购总开关，灰度期可一键关闭
-    max-cards: 3
+    max-cards: 1                   # P1 只出 1 张；P2 改 3（设计 6.10）
     allow-category-ids: []         # 推荐范围白名单（借鉴 ChatWiki group_ids）
     deny-product-ids: []
   rate-limit:
     member-per-minute: 10
+    anonymous-per-minute: 20       # 匿名按 IP/device 限流，防刷成本
+  handoff:
+    notify: webhook                # webhook | email | none（P1 至少要有一种）
+    webhook-url: ${AI_HANDOFF_WEBHOOK:}
+    service-hours: "09:00-21:00"
+    eta-in-hours: 2
+    eta-off-hours: "次日 12:00"
+  compliance:
+    ai-disclosure: "内容由 AI 生成，仅供参考"   # 显式标识，禁止被模型改写
+    content-audit: true                        # 输出/输入双向审核
 ```
 
 ### 4.5 `mall-ai/`（新增 Java 单服务模块）
@@ -625,7 +726,7 @@ com.macro.mall.ai
 └── config/     AiProperties、RateLimitFilter、Guard
 ```
 
-`confirm/PendingActionService` 是 v1.1 新增的必需类，负责 `pending_action_id` 的签发、`args_hash` 校验、过期与一次性消费（设计 5.5.1）。DDL 见 `document/sql/mall_ai.sql`，仅增量、可回退。
+`confirm/PendingActionService` 是 **P2** 的必需类（P1 不开放写操作），负责 `pending_action_id` 的签发、`args_hash` 校验、过期与一次性消费（设计 5.5.1）。DDL 见 `document/sql/mall_ai.sql`，仅增量、可回退。
 
 ### 4.6 前端（`mall-app-web` 独立仓库，P2）
 
@@ -645,19 +746,27 @@ com.macro.mall.ai
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS
 - [ ] `mvn -pl mall-ai test` Java 侧断言全过
 - [ ] `python mall-ai-agent/eval/run_eval.py` 13/13 PASS，且**与 Java 侧结论一致**
+- [ ] **匿名可问 FAQ**（不带 token）；**匿名问订单返回 `login_required`，不返回 401**
+- [ ] **登录后同一 `session_id` 上下文不丢**，能查订单
 - [ ] 显式商品名 → SSE 出现 `product_card`，`deeplink` 格式合规、字段可追溯
+- [ ] **demo 页 `/mall-ai/demo/chat` 能渲染文本流 + 卡片 + 免责声明**
 - [ ] 下架 / 无货 / 过期券用例被拦截
 - [ ] 检索无命中 → `handoff`，不编造答案
+- [ ] **转人工生成 `ticket_id`，可查、有受理态；无人在线走 bot-only 话术，不说"正在转接"**
+- [ ] **AI 标识存在**（气泡固定文案）；复制回答时末尾带标识
+- [ ] **卡片频控生效**：同一会话主动出卡 ≤3 次，用户拒绝后不再出卡
 - [ ] **「声称退款成功但无工具调用」用例被判失败**（`tool_actually_invoked`）
-- [ ] **写操作未确认前不产生业务数据变更**；伪造 / 过期 `pending_action_id` 被拒绝
+- [ ] **写操作未确认前不产生业务数据变更**；伪造 / 过期 `pending_action_id` 被拒绝（P2 开放写操作后）
 
 **P2 企业级（上线前）**
-- [ ] `SaTokenConfig.java` 已补 `/mall-ai/**` 鉴权；未登录访问返回 401
-- [ ] 网关路由 `/mall-ai/**` 转发成功，白名单只放 health
+- [ ] 网关路由 `/mall-ai/**` 转发成功；**匿名 `/chat` 可用，会员路径未登录被拒**（双通道，不是全量 401）
+- [ ] 白名单只含 `/mall-ai/chat`、`/mall-ai/demo/**`、`/mall-ai/actuator/health`
+- [ ] 匿名限流生效（IP/device 20 次/分钟），压测不会被刷穿
 - [ ] 200+ 条分层黄金集跑通（5 类各 ≥50 条），`eval/report.md` 含模型版本与口径
 - [ ] 回归门禁：核心指标下降 >2pp 阻断合并
 - [ ] `docs/benchmark.md` 压测 + 成本对账；`docs/product-card-ab.md` A/B 对照
 - [ ] 灰度 5% → 20% → 100%，Nacos 开关可一键关闭导购
+- [ ] 内容审核链路可用（命中拒答/转人工），且审计可查
 
 **简历红线**
 - [ ] 所有 KPI 都能在 `eval/report.md` / `docs/benchmark.md` 中复现
@@ -713,17 +822,22 @@ com.macro.mall.ai
 
 | 设计文档章节 | 本手册对应 |
 |---|---|
+| 第 2.1 节 产品闭环（入口/首轮/结束） | Step 8 联调 + demo 页；入口与前端组件在 P2 |
+| **第 2.2 节 双通道身份模型** | **Step 3 匿名/会员边界 + 4.2 白名单 + 4.3 鉴权代码** |
+| **第 2.3 / 5.5.2 节 转人工** | **Step 6.5 留言工单 + `HandoffService`** |
 | 4.1 / 4.1.1 服务形态与版本矩阵 | Step 1.5（最小验证）+ 4.1 节（BOM 配置） |
 | 第 4.3 节 改动清单 | 第 4 章（补全为可直接粘贴的 diff） |
 | 第 5.1 节 状态机 | Step 6 + `agent/AiGraphConfig.java` |
-| 第 5.3 节 工具契约 | Step 3 + `tools/*Tool.java` + `ToolResult` |
-| **第 5.5.1 节 PendingAction** | **4.5 节 `confirm/PendingActionService`** |
+| 第 5.3 节 工具契约 | Step 3 + `tools/*Tool.java` + `ToolResult`（P1 只做 4 个） |
+| **第 5.5.1 节 PendingAction** | **4.5 节 `confirm/PendingActionService`（P2 开放写操作时启用）** |
 | 第 5.4 节 RAG | Step 5 + `kb/FaqRetriever.java`（P1 无 ES，用 BM25） |
 | 第 6.4 / 6.5 节 卡片与 SSE | Step 4 / Step 6 + `card/ProductCardAssembler.java` |
-| 第 8 章 DDL | 4.5 节（`document/sql/mall_ai.sql`，含 `ai_pending_action`，P1） |
+| **第 6.10 节 卡片频控** | **4.4 `ai.guide.max-cards` + 会话级计数** |
+| 第 8 章 DDL | 4.5 节（`document/sql/mall_ai.sql`，含 `ai_pending_action`，P2） |
+| **第 9.10 / 9.11 节 AI 标识与内容审核** | **4.4 `ai.compliance` + 回答渲染层 + 审核拦截点** |
 | **第 9 章第 9 条 工具执行真实性** | **Step 7 `tool_actually_invoked` + `audit/ToolAuditAspect`** |
 | 第 10.2 节 评估 | Step 7 + `eval/contract_cases.jsonl`（Java JUnit + Python 交叉） |
-| 第 11 章 路线 | 第 2 章（四阶段，拆成可验收命令与证据） |
+| **第 11.1 / 11.2 节 三级验收与范围冻结** | **第 5 章验收清单 + 第 2 章顺序约束** |
 
 ---
 
@@ -731,10 +845,13 @@ com.macro.mall.ai
 
 - 是否允许改造独立前端仓库 `mall-app-web`；H5 端深链是否为 hash 路由
 - 本机是否起 `mall-portal` 及其 ES / MongoDB / RabbitMQ 依赖（未起时只能用 Fake 客户端联调）
-- 正式 FAQ / 售后政策语料来源与运营审核流程
+- 正式 FAQ / 售后政策语料来源与运营审核流程（**默认为演示语料，页面上必须标注**）
 - 模型供应商当期报价、数据不用于训练条款、是否允许数据出域
 - 真实客服工单意图分布、峰值 QPS、是否有可脱敏历史语料
 - 卡片转化归因口径（按 session 归因 `order_paid` 需业务确认）
+- **工单通知渠道（邮件 / 企微 webhook）与人工响应 SLA**——决定 Step 6.5 的 `eta` 文案
+- **客服入口在商品详情页的具体位置与视觉样式**
+- **匿名限流阈值**（20 次/分钟为初始值，需按真实流量标定）
 
 ---
 
