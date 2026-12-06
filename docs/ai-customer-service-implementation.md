@@ -1,10 +1,12 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.2 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.3 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
-> **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。
+> **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
 >
-> **v1.2 变更（产品评审落地，依据 `docs/ai-customer-service-review.md`）**：① **鉴权改双通道**——`/mall-ai/chat` 允许匿名，售前不再被 401 挡死；② **P1 范围冻结**为 4 个只读工具 + 1 张卡片 + demo 页，其余移到 P2；③ 新增 **Step 6.5 转人工最小闭环**（留言工单 + 五段式交接单 + bot-only 话术）；④ SSE 增 `login_required` 事件；⑤ 验收清单补匿名可用、AI 标识、工单可查、demo 页可见；⑥ 新增 AI 生成内容标识配置项。
+> **v1.3 变更（去冗余）**：① 新增「执行方案总览」（状态 / 四阶段关闭条件 / 三个硬准入 / T1–T7 / 不做清单）；② 删除 `docs/ai-customer-service-review.md`，其开发准入清单与任务序列迁入总览，B1–B6 结论已在设计 v1.3 各章节落地。
+>
+> **v1.2 变更（产品评审落地；评审结论已全部并入本文档与设计文档 v1.3，评审单不再单独留存）**：① **鉴权改双通道**——`/mall-ai/chat` 允许匿名，售前不再被 401 挡死；② **P1 范围冻结**为 4 个只读工具 + 1 张卡片 + demo 页，其余移到 P2；③ 新增 **Step 6.5 转人工最小闭环**（留言工单 + 五段式交接单 + bot-only 话术）；④ SSE 增 `login_required` 事件；⑤ 验收清单补匿名可用、AI 标识、工单可查、demo 页可见；⑥ 新增 AI 生成内容标识配置项。
 >
 > **v1.1 变更（架构方向同步，重要）**：设计文档 v1.2 把目标架构从「Java BFF + Python Agent 双服务」修正为「**纯 Java 单服务 `mall-ai`（Spring AI Alibaba 1.x + Graph）**」，依据是 4 个真实 Java 电商客服项目的核实结果（见设计文档 3.5 节）。本手册相应做三处结构性调整：
 > ① **新增「P0 最小验证」阶段**——先证明 `spring-ai-alibaba-bom 1.1.2.2` 能在 Boot **3.5.14** 上 autoconfigure 且 `@Tool` 可用，**再往主项目里加代码**；
@@ -12,6 +14,60 @@
 > ③ 新增 `PendingAction` 确认状态机与「工具执行真实性」两项验收。
 >
 > **事实边界**：`mall-ai-agent/` 实现的是「工具契约 / 商品卡片组装 / FAQ 检索 / 状态机编排 / SSE / 确定性评估」的**可运行框架**，LLM 生成层可插拔（无 key 走规则式 Stub）。它**未接入真实模型、未承载线上流量、无 A/B 数据**，不能表述为「已实现 AI 客服」。**Java 侧 `mall-ai` 尚未创建，Spring AI Alibaba 的版本兼容性尚未实测**——这是本手册第一个要消除的不确定性。
+
+---
+
+## 执行方案总览（先看这一页）
+
+> 冻结日 2026-12-07。**本页是执行的唯一入口**，其余章节都是本页的下钻细节。所有内容与设计文档 v1.3 一致，冲突时以设计文档为准。
+
+**目标（一句话）**：在 `mall-swarm` 新增 Java 单服务 `mall-ai`，让用户在商品详情页**匿名**提问，得到 FAQ 答案或一张可点击的商品卡片（深链 `/pages/product/product?id=`）。
+
+### 当前状态
+
+| 项 | 状态 |
+|---|---|
+| 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
+| 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
+| 已交付资产 | `mall-ai-agent/` 离线基线，13 条确定性断言 **13/13 PASS**（`eval/report.md`） |
+| 未交付 | `mall-ai` Java 模块**尚未创建**；Spring AI Alibaba 1.1.2.2 在 Boot 3.5.14 上的兼容性**未实测** |
+| 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
+
+### 四阶段与关闭条件
+
+| 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
+|---|---|---|---|
+| **P0 最小验证**（约半天） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
+| **P1 最小可用**（当前起点） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
+| **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
+| **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
+
+> 三级验收定义见设计文档 11.1。**规则**：测不了的写「未验证」，禁止写「达标」。
+
+### 三个硬准入（不满足不要开工）
+
+| # | 条件 | 当前 | 阻塞谁 |
+|---|---|---|---|
+| 1 | **P0 最小验证通过** | ⬜ 未做 | 阻塞全部 P1 代码 |
+| 2 | 模型供应商与 key（DashScope 或兼容端点） | ⬜ 待你确认 | 阻塞 P1 的生成环节，不阻塞工具/卡片/鉴权 |
+| 3 | FAQ 语料 owner + 工单通知渠道 | ⬜ 待你确认 | 不阻塞建表；语料默认「你维护 + 页面标注演示」 |
+
+### 任务序列 T1–T7（按依赖排序，不要并行跳步）
+
+| # | 任务 | 完成定义 | 对应章节 |
+|---|---|---|---|
+| T1 | P0 最小验证 | 临时 demo 启动成功；Chat 返回非空；`queryOrder` 被真实调用；回填事实 #9 的实测版本组合 | Step 1.5 |
+| T2 | 建 `mall-ai` 模块 + 双通道鉴权 | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
+| T3 | 4 个只读工具 | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
+| T4 | 卡片 Assembler + demo 页 | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
+| T5 | FAQ BM25 + Graph + SSE | 无命中转人工；五类事件 + `login_required`；断线可续 | Step 5 + Step 6 |
+| T6 | JUnit 13 条 + Python 交叉 | 两边结论一致；不一致先查 Java | Step 7 |
+| T7 | 留言工单闭环 | 工单可查、通知可达、五段式交接单、bot-only 话术 | Step 6.5 |
+
+### 不做清单（防止范围反弹）
+
+P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独立工具、`renderProductCards` 独立工具、1+2 卡片、ES/rerank、小程序组件、A/B 埋点、一键加购、实时坐席对接、多智能体。
+理由：先把「详情页入口 → 匿名提问 → 卡片 → 深链」这一条最短链路闭合（设计 11.2）。J1 的 8 周收工靠的正是这种克制。
 
 ---
 
@@ -75,14 +131,16 @@
 
 ---
 
-## 2. 四阶段路线（每阶段都有可执行的验收命令）
+## 2. 阶段验收命令与顺序约束
 
-| 阶段 | 目标 | 关键任务 | 验收命令 | 简历证据 |
-|---|---|---|---|---|
-| **P0 最小验证**（v1.1 新增，约半天） | 证明 Spring AI Alibaba 1.1.2.2 能在 Boot 3.5.14 上跑通 | ① 仓库外临时 demo（不进主仓库）② 引入 `spring-ai-alibaba-bom` + DashScope starter ③ 一次 `ChatClient` 调用 ④ 一个 `@Tool` 被模型真实调用 | `mvn -Ddocker.skip=true compile`<br>`curl "localhost:8099/demo/chat?q=..."` | 无（探路阶段，不产生简历数字） |
-| **P1 最小可用**（当前起点） | `mall-ai` 跑通「详情页入口 → 匿名提问 → 1 张卡片 + 深链」与 FAQ 问答 | ① 建 `mall-ai` 模块 ② **双通道鉴权**（匿名 + 会员）③ **4 个只读 `@Tool`** ④ `ProductCardAssembler` ⑤ BM25 RAG ⑥ Graph + SSE ⑦ **demo 渲染页** ⑧ **留言工单最小闭环** ⑨ 用 Python `eval/` 交叉验证 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py` | `eval/report.md`（**仅含确定性断言通过率**，不是业务指标） |
-| **P2 企业级**（简历主线） | 网关鉴权 + 真实模型 + 灰度 | ① 第 4 章网关与鉴权改动 ② 接 LLM 与 ES 混合检索 ③ 200+ 黄金集 + LLM-as-Judge ④ 埋点 A/B ⑤ 压测与成本对账 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py --full` | `eval/report.md`（完整指标）<br>`docs/benchmark.md`<br>`docs/product-card-ab.md` |
-| **P3 进阶** | 写操作 HITL、一键加购、多智能体 | `PendingAction` 写操作、SKU 解析、知识自动更新 | 契约用例 + 人工抽检 | 自助解决率 / 转人工率 |
+阶段划分与关闭条件见开头「执行方案总览」，此处只补两件总览放不下的东西：**每阶段跑什么命令**、**为什么不能跳步**。
+
+| 阶段 | 验收命令 | 产出 |
+|---|---|---|
+| P0 | `mvn -Ddocker.skip=true compile` + `curl "localhost:8099/demo/chat?q=..."` | 无（探路阶段，不产生简历数字） |
+| P1 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py` | `eval/report.md`（**仅含确定性断言通过率**，不是业务指标） |
+| P2 | `mvn -pl mall-ai -am clean package -Ddocker.skip=true`<br>`python mall-ai-agent/eval/run_eval.py --full` | `eval/report.md`（完整指标）、`docs/benchmark.md`、`docs/product-card-ab.md` |
+| P3 | 契约用例 + 人工抽检 | 自助解决率 / 转人工率 |
 
 **顺序约束（不要跳步）**：
 
@@ -837,7 +895,7 @@ com.macro.mall.ai
 | **第 9.10 / 9.11 节 AI 标识与内容审核** | **4.4 `ai.compliance` + 回答渲染层 + 审核拦截点** |
 | **第 9 章第 9 条 工具执行真实性** | **Step 7 `tool_actually_invoked` + `audit/ToolAuditAspect`** |
 | 第 10.2 节 评估 | Step 7 + `eval/contract_cases.jsonl`（Java JUnit + Python 交叉） |
-| **第 11.1 / 11.2 节 三级验收与范围冻结** | **第 5 章验收清单 + 第 2 章顺序约束** |
+| **第 11.1 / 11.2 节 三级验收与范围冻结** | **第 5 章验收清单 + 第 2 章顺序约束 + 开头执行方案总览** |
 
 ---
 

@@ -1,12 +1,14 @@
-# mall-ai-agent · P0 最小可运行骨架
+# mall-ai-agent · 离线评估基线（不接线上流量）
+
+> **定位**：线上 AI 客服由 **Java 单服务 `mall-ai`** 承载（Spring AI Alibaba Graph）。本目录**不接入线上链路**，只做两件事：① 提供 13 条确定性 CONTRACT 断言的**回归基准**；② 作为 Java 实现的**契约参考**——Java 侧跑出不一致的结果，就说明 Java 实现有偏差。
 
 配套文档：
-- 设计：`../docs/ai-customer-service-proposal.md`（v1.1）
-- 实施：`../docs/ai-customer-service-implementation.md`
+- 设计：`../docs/ai-customer-service-proposal.md`（v1.3）
+- 执行方案：`../docs/ai-customer-service-implementation.md`（本目录的后续处理见其 Step 9）
 
 ## 这是什么
 
-P0 阶段**可运行的工程框架**，实现：8 个工具契约、商品卡片服务端组装与状态过滤、FAQ BM25 检索、LangGraph 状态机（可退化）、SSE 输出、确定性 CONTRACT 评估。
+P0 阶段**可运行的工程框架**，实现：8 个工具契约（P1 线上只用其中 4 个只读工具）、商品卡片服务端组装与状态过滤、FAQ BM25 检索、顺序编排（LangGraph 可选）、SSE 事件、确定性 CONTRACT 评估。
 
 ## 这不是什么（事实边界）
 
@@ -18,24 +20,16 @@ P0 阶段**可运行的工程框架**，实现：8 个工具契约、商品卡�
 ## 快速开始
 
 ```bash
-python -m venv .venv && source .venv/Scripts/activate
-pip install -r requirements.txt
-cp .env.example .env
-
-# 1) 不需要任何第三方依赖，也不需要模型 key
+# 评估与 CLI 都不需要第三方依赖、不需要模型 key
 python eval/run_eval.py                 # 生成 eval/report.md
-
-# 2) 未装 fastapi 时也能看完整 SSE 事件流（零依赖 CLI）
 python -m app.cli "银色星芒刺绣网纱底裤有货吗"
 python -m app.cli --json "订单多久不付款会自动取消"
 
-# 3) 起 HTTP 服务（需先 pip install -r requirements.txt）
+# 可选：起 HTTP 演示服务（需 pip install -r requirements.txt；线上不使用这条路径）
+python -m venv .venv && source .venv/Scripts/activate
+pip install -r requirements.txt
 uvicorn app.main:app --host 127.0.0.1 --port 8090
 curl -s http://127.0.0.1:8090/health
-curl -s http://127.0.0.1:8090/tools
-curl -N -X POST http://127.0.0.1:8090/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"session_id":"s1","message":"银色星芒刺绣网纱底裤有货吗","member_id":1}'
 ```
 
 ## 目录约定
@@ -54,12 +48,12 @@ eval/run_eval.py          # 产出 eval/report.md
 
 **分层理由**：`eval/run_eval.py` 只导入纯函数层，因此在未装 `fastapi` / `langgraph`、没有模型 key、没有起商城服务的机器上也能跑出第一份可复现报告。这是回归门禁能落地的前提。
 
-## 接真实环境的顺序
+## 后续处理（与执行方案 Step 9 一致）
 
-1. 起 `mall-portal` 及其依赖 → `.env` 设 `USE_FAKE_PORTAL=false`、`PORTAL_TOKEN=<会员 JWT>`
-2. 配 `AI_MODEL_API_KEY` → 自动切到 `OpenAICompatLLM`
-3. 起 ES + `mall-search` → 替换 `retriever.py` 的 `search()` 为 BM25 + `script_score` 混合检索
-4. 按实施手册第 4 章上线 Java BFF 与网关鉴权
+1. **保留**：`eval/contract_cases.jsonl`、`eval/run_eval.py`、`data/faq_seed.json`、`app/assembler.py`、`app/retriever.py`、`app/contracts.py`、`app/guard.py` —— 它们是 Java 实现的行为基准。
+2. **不保留**：`requirements.txt` 中的 `fastapi` / `uvicorn` / `langgraph`、本地 `.env` —— Java 上线后不再需要。
+3. **何时可整目录删除**：Java 侧 13 条 JUnit 断言全过、且与 Python 结论逐条一致之后。**在此之前不要删**，否则回归基线就没了。
+4. **永远不要把本目录接进 Java 的请求链路**。双服务看起来「更架构」，在此项目只会增加故障面而不增加能力（设计 4.1）。
 
 ## 许可证与来源
 
