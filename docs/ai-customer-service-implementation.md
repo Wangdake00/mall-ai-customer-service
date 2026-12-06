@@ -89,7 +89,7 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | 4 | `GET /order/list` 的 `status` 参数**无默认值、必填**（`@RequestParam Integer status`） | 本地实读 | 工具不传会直接 400 | `queryMyOrders` 默认注入 `status=-1`（全部），取值域白名单 `-1/0/1/2/3/4` |
 | 5 | `pms_product` 有 **38 条**真实商品数据 | 本地实读 | 商品卡片链路可以本机实测 | 骨架提供 fixture 与真实 client 双模式 |
 | 6 | `sms_coupon` 里样例券的 `end_time` 是 **2023-11-30**（本地 SQL 为历史数据） | 本地实读 | 卡片「可用券」标签若不过滤时间会展示**已过期券**，属于价格幻觉的一种 | `ProductCardAssembler` 对 `couponList` 加 `end_time > now` 过滤，券信息一律来自实时详情接口 |
-| 7 | 本机 Python **3.13.14**；Java 侧 JDK 17 / Spring Boot 3.5.14 | 本地实读 | Python 可直接跑评估；Java 模块需 Maven | `python eval/run_eval.py`；`mvn -Ddocker.skip=true` |
+| 7 | 本机 Python **3.13.13**（`eval/report.md` 已按此环境重新生成）；Java 侧 JDK 17 / Spring Boot 3.5.14 | 本地实读 | Python 可直接跑评估；Java 模块需 Maven | `python eval/run_eval.py`；`mvn -Ddocker.skip=true` |
 | 8 | 前端 `handleBuy()` 只提示「暂时只支持从购物车下单！」；网关白名单已放行 `/mall-portal/product/**` | 本地 + GitHub 前端源码 | 卡片 CTA 不能写「立即购买」；商品类工具无需会员 token 即可调 | CTA 固定「查看商品」；深链 `/pages/product/product?id=` |
 | **9**（**已实测，2026-12-07 回填**） | **Boot 3.5.14 + Spring AI 1.1.2 + Extensions 1.1.2.3 实跑通过**（启动 / Chat 非空 / `@Tool` 被真调用，三条全中）。**修正两条原判断**：① `spring-ai-alibaba-bom 1.1.2.2` **不管理** `spring-ai-alibaba-starter-dashscope`（它只管 Graph / agent-framework / studio 等主线），只引它会直接 POM 解析失败：`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`；② 因此 **`extensions-bom 1.1.2.3` 是必需项**，不是可选优化。另：2.x 线要求 Boot 4.1/4.2，本项目无法升级 | 本机实测（探针 `ai-p0-probe-min`，JDK 21 运行时 / release 17） | `mall-ai` 必须**同时** import 两个 BOM：`spring-ai-alibaba-bom 1.1.2.2`（Graph 用）+ `spring-ai-alibaba-extensions-bom 1.1.2.3`（模型 starter 用）；Spring AI 核心由传递依赖锁定 `1.1.2`，**不要显式写版本** | 打开 `mall-ai/pom.xml` 时先对这两个 BOM 做一次 `mvn help:effective-pom` 自检 |
 | **10** | **Spring AI 官方 Elasticsearch `VectorStore` starter 通常对齐 ES 8.x client**，而本项目 `mall-search` 是 **7.17.3**（无原生 `_knn`） | 生态现状推断，**未实测** | 「引入 Spring AI 就能复用现有 ES」的假设**可能不成立** | P1 先不引入 Spring AI VectorStore，检索走 `mall-search` 的 BM25；确实需要向量时再评估自研适配器 |
@@ -135,9 +135,9 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | ✅ `mall-ai-agent/app/workflow.py`、`state.py` | Python | 已交付 | 顺序编排参考实现，供 Java Graph 的节点顺序对照 |
 | ✅ `mall-ai-agent/app/portal_client.py` | Python | 已交付 | `CommonResult` 剥离逻辑参考；含离线 Fake 实现 |
 | ✅ `mall-ai-agent/eval/contract_cases.jsonl`、`run_eval.py` | Python | 已交付 | 13 条确定性断言，**用于交叉验证 Java 实现是否偏离契约** |
-| ✅ `mall-ai-agent/app/main.py`、`cli.py`、`llm.py`、`data/` | Python | 已交付 | FastAPI / CLI 演示入口与种子语料；**不上线** |
+| ✅ `mall-ai-agent/app/cli.py`、`llm.py`、`state.py`、`data/` | Python | 已交付 | CLI 演示入口与种子语料；**不上线**（HTTP 入口 `app/main.py` 已按 Step 9 删除） |
 
-**依赖方向（Python 侧）**：`guard / contracts / assembler / retriever` 是零依赖纯函数层 → `portal_client` 依赖标准库 → `workflow / main` 依赖 FastAPI + LangGraph。纯函数层不导入任何第三方包，因此 `eval/run_eval.py` 在未装依赖的机器上也能跑出报告。
+**依赖方向（Python 侧）**：`guard / contracts / assembler / retriever` 是零依赖纯函数层 → `portal_client` 依赖标准库 → `workflow` 的 langgraph 可选、缺失时优雅降级。纯函数层不导入任何第三方包，因此 `eval/run_eval.py` 在未装依赖的机器上也能跑出报告。**Step 9 已删除 `app/main.py` 与 fastapi/uvicorn/langgraph 服务依赖**，本目录不再起 HTTP 服务。
 
 **Java 侧的定位**：`mall-ai` 是**唯一的线上服务**，同时承担 BFF（鉴权、限流、SSE 对外、卡片组装）与 Agent 编排（Graph、工具调用）。Python 侧只在离线跑，不进入请求链路。
 
@@ -1150,7 +1150,7 @@ cd mall-ai-agent && python -m app.cli "银色星芒刺绣网纱底裤有货吗"
 
 | 项目 | 实测结果 |
 |---|---|
-| Python 版本 | 3.13.14 |
+| Python 版本 | 3.13.13 |
 | 确定性 CONTRACT 断言 | **13/13 通过（100%）**，报告 `mall-ai-agent/eval/report.md` |
 | 商品卡片链路 | `message` → `product_card` → `done`；`deeplink=/pages/product/product?id=1`；`price=100.00` 来自 fixture 实时详情；`h5_url` 为空（见 A.3） |
 | FAQ 链路 | 命中 `faq-order-overtime` 等 3 条，回答带 `[doc_id]` 引用，附「另有 2 条相关资料」 |
