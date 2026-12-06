@@ -27,7 +27,7 @@
 | 阶段 | 做什么 | 关闭条件 |
 |---|---|---|
 | **P0 最小验证**（✅ 2026-12-07 通过） | 仓库外临时 demo 验证版本兼容 | ① 启动成功 ② Chat 返回非空 ③ `@Tool` 真被调用，三条全中才继续 |
-| **P1 最小可用**（进行中：T2 ✅ → T3） | `mall-ai` 模块 + 双通道鉴权 + 4 个只读工具 + 1 张卡 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） |
+| **P1 最小可用**（进行中：T2 ✅ T3 ✅ → T4） | `mall-ai` 模块 + 双通道鉴权 + 4 个只读工具 + 1 张卡 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集 | L2 质量验收（需真实模型+黄金集） |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体 | L3 生产验收（需灰度 A/B） |
 
@@ -63,17 +63,39 @@
 
 > P0 期间发现并修掉的一个真问题（写进事实 #9）：**只引 `spring-ai-alibaba-bom 1.1.2.2` 会 POM 解析失败**（`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`），因为 starter 归 extensions 线管。这条坑若留到 T2 才踩，会白搭半天。
 
-**下一步 = T3（4 个只读工具 + 统一 ToolResult + ToolContextHolder）**，按执行方案 Step 3：
+**下一步 = T4（ProductCardAssembler + demo 渲染页）**，按执行方案 Step 4：
 
 ```bash
 cd C:\Users\32466\Desktop\mall-swarm
 # 已在 feature/ai-customer-service 分支
-# 1) tools/support/ToolResult + ToolContextHolder（身份只放上下文，绝不从模型参数读 memberId）
-# 2) client/PortalFeignClient（透传用户自己的 Authorization，由 portal 做最终会话校验）
-# 3) 4 个只读工具：queryMyOrders / queryOrderDetail / searchProducts / getProductCardData
-# 4) 匿名边界：商品类工具匿名可用；订单类 → login_required（不调 portal、不编造）
+# 1) card/ProductCard + ProductCardAssembler：四步固定逻辑（状态硬过滤→实时重取→服务端生成字段→断言可追溯）
+# 2) 深链只接受正整数 id，固定模板 /pages/product/product?id=，禁止模型输出 URL
+# 3) 价格统一 setScale(2, HALF_UP)；券必须 end_time > now（事实 #6）
+# 4) demo 页 static/demo/chat.html：渲染文本流 + 卡片 + AI 标识
+# 5) SSE 事件里加 product_card（SseEmitter，不是 WebFlux——事实 #11）
 mvn -pl mall-ai -am package -Ddocker.skip=true
 ```
+
+### 5.1 T3 已交付（2026-12-07，工具层可用）
+
+**4 个只读工具全部落地并实测**，单测 **17/17 PASS**（订单 9 + 商品 7 + Graph 1）。
+
+| 场景 | 结果 |
+|---|---|
+| 已登录问「我的订单到哪了」 | 模型调 `queryMyOrders`→`queryOrderDetail`，回答含 `SN20261207001` / 顺丰速运 / `SF1234567890` |
+| 匿名问「帮我查我的订单」 | `event=login_required`（200），**未调 portal** |
+| 匿名问「有没有蓝牙耳机推荐」 | 调 `searchProducts(sort=2)`，答 **169 元**（促销价），下架商品与过期券都被过滤 |
+| 问「订单1001的收货人和手机号」 | 回答 **张\*\*** / **138\*\*\*\*5678**（脱敏生效） |
+| 桩 portal 日志 | 会员接口带 `Bearer`，商品接口不带 —— 双通道透传符合预期 |
+
+**T3 新增的三条硬约束（后续别推翻）**：
+1. **工具身份走 Spring AI `ToolContext`，不走 ThreadLocal**——实测工具执行线程 ≠ 请求线程（事实 #12）；
+2. **memberId 永不出现在工具签名里**——防提示词注入越权，是结构性保证不是 prompt 约束；
+3. **工具永不抛异常**——上游失败一律翻译成 `ToolResult`（`4001/4004/4010/4030/5001`），否则一次 500 就让整轮对话崩掉。
+
+**本机联调姿势**：`ai.portal.base-url` 指向桩服务（`mall-ai/dev/stub-portal.ps1`，须以 UTF-8 **BOM** 保存，否则 PS 5.1 读成乱码、JSON 坏掉），即可在不启 MySQL/Nacos/portal 的情况下跑通「模型 → 工具 → HTTP → 回答」。
+
+**日志安全（T3 顺手修掉）**：`mall-common` 的 logback 把 root 设成 DEBUG，会把 **api-key 和用户 token** 打进日志（事实 #13）。`mall-ai/application.yml` 已把 `root` 压到 `info`、`org.apache.hc/org.apache.http` 压到 `warn`。
 
 ### 5.1 T2 已交付（2026-12-07，可放心在此基础上继续）
 
@@ -127,9 +149,9 @@ mvn -pl mall-ai -am package -Ddocker.skip=true
 
 **已落地文件**：
 - 探针（`...\Temp\ai-p0-probe\`、`ai-p0-probe-min\`）：`src/main/resources/application-local.yml` 里**探针 key 已写入并实测调通**（内容不在文档里留痕）
-- 主仓库 `mall-ai/src/main/resources/application-local.yml`：**已建但仍是占位符** `sk-替换成-mall-ai-专属key`。T2 验收时是用 `DASHSCOPE_API_KEY` 环境变量跑的，仓库内没有留 key。**你要真跑模型，往里填 mall-ai 自己的 key（或设环境变量）**
+- 主仓库 `mall-ai/src/main/resources/application-local.yml`：**已写入 mall-ai 自己的 key 并实测调通**（纯明文 `api-key: sk-...`；不要写成 `${DASHSCOPE_API_KEY:...}` 占位符默认值——少一个 `}` 就会变成 `401 InvalidApiKey`，T3 踩过一次）
 - 各项目 `.gitignore` / 主仓库 `.gitignore` 均已忽略 `application-local.yml`
 
-> 主仓库的 `mall-ai` 启动：`mvn -pl mall-ai spring-boot:run -Dspring-boot.run.profiles=local`（端口 8088，不需要 Nacos/MySQL/Redis）。
+> 主仓库的 `mall-ai` 启动：`mvn -pl mall-ai spring-boot:run -Dspring-boot.run.profiles=local`（端口 8088，不需要 Nacos/MySQL/Redis；联调桩 portal 时再加 `--ai.portal.base-url=http://127.0.0.1:18085`）。
 >
 > 安全提醒：key 不要写进 `application.yml`、不要提交到 git、不要贴到聊天记录。Key 获取地址：阿里云百炼控制台 https://bailian.console.aliyun.com/ → API-KEY 管理。

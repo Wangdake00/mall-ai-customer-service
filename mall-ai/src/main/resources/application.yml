@@ -15,11 +15,22 @@ spring:
       chat:
         options:
           model: qwen-plus
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            # 工具调用有超时上限：宁愿降级回答「暂时查不到」，不要让用户等 30 秒
+            connect-timeout: 2000
+            read-timeout: 5000
 ai:
   model:
     # 默认关闭：无 key 的机器（CI / 新同学）也能启动并联调匿名链路，不会因为模型调用失败而 500
     enabled: ${AI_MODEL_ENABLED:false}
     name: qwen-plus
+  portal:
+    # 空 = 走服务发现 lb://mall-portal；本地用桩服务时指向 http://127.0.0.1:18085
+    base-url: ${AI_PORTAL_BASE_URL:}
   compliance:
     ai-disclosure: "内容由 AI 生成，仅供参考"
 sa-token:
@@ -44,6 +55,14 @@ management:
   endpoint:
     health:
       show-details: always #显示健康的详细信息
+logging:
+  level:
+    # mall-common 的 logback-spring.xml 把 root 设成 DEBUG，会把 Apache HttpClient 的请求头
+    # 原样打出来——包括模型 api-key 和用户 Authorization。这里必须压回 INFO/WARN。
+    root: info
+    com.macro.mall: info
+    org.apache.hc: warn
+    org.apache.http: warn
 ---
 # 本地直连（无 Nacos / 无 Redis 也能起）：mvn spring-boot:run -Dspring-boot.run.profiles=local
 # key 单独放 application-local.yml（已被 .gitignore 忽略）

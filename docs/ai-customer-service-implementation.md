@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.5 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.6 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
+>
+> **v1.6 变更（T3 落地，2026-12-07）**：① **4 个只读工具全部落地并实测**（订单列表/详情、商品搜索/卡片数据），含 `ToolResult` 六种业务码、`Guard` 白名单与脱敏、`PortalFeignClient` 透传用户 token；② 新增事实 **#12**（工具执行不在请求线程 → 身份改走 `ToolContext`）与 **#13**（mall-common 的 logback 会把 api-key/token 打进日志 → 已压回 info）；③ Step 3 与 4.5 改为已落地版本；④ 单测 17 条（工具 16 + Graph 1）+ 桩 portal 全链路联调通过。
 >
 > **v1.5 变更（T2 落地，2026-12-07）**：① `mall-ai` 模块已建（端口 **8088**），**双通道鉴权实测通过**（匿名 `/chat` 可用、会员路径 `login_required` 非 401、有效 JWT 解析出 memberId）；② **BOM 改放模块内**（原写根 pom），并记录 `mall-common` 带 web → **Servlet 栈，SSE 改 `SseEmitter`**；③ `GraphSmokeTest` 补上 P0 未验的 Graph；④ 新增事实 #11；⑤ 4.1/4.2/4.3/4.4/4.5 改为「已落地」并附实测证据。**网关运行态未验**（本机无 Nacos/Redis）。
 >
@@ -33,8 +35,8 @@
 |---|---|
 | 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
 | 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
-| 已交付资产 | `mall-ai/` **Java 模块骨架（T2）**：双通道鉴权 + `/chat` + `/session/me` + Graph 冒烟；`mall-ai-agent/` 离线基线，13 条确定性断言 **13/13 PASS**（`eval/report.md`） |
-| 未交付 | 工具层（T3）、卡片（T4）、Graph 编排/SSE/BM25（T5）；P0 兼容性 ✅、T2 模块 ✅（2026-12-07，见 Step 1.5 与 Step 2） |
+| 已交付资产 | `mall-ai/` 骨架（T2：双通道鉴权）+ **4 个只读工具（T3）** + 17 条单测；`mall-ai-agent/` 离线基线 13/13 PASS |
+| 未交付 | 卡片组装与 demo 页（T4）、Graph 编排/SSE/BM25（T5）、13 条 JUnit 全量（T6）、留言工单（T7） |
 | 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
 
 ### 四阶段与关闭条件
@@ -42,7 +44,7 @@
 | 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
 |---|---|---|---|
 | **P0 最小验证** ✅（2026-12-07 通过） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
-| **P1 最小可用**（进行中：T2 ✅ → T3） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
+| **P1 最小可用**（进行中：T2 ✅ T3 ✅ → T4） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
 
@@ -62,7 +64,7 @@
 |---|---|---|---|
 | T1 | P0 最小验证 ✅ | 临时 demo 启动成功；Chat 返回非空；`queryOrder` 被真实调用；事实 #9 已回填实测组合（2026-12-07） | Step 1.5 |
 | T2 | 建 `mall-ai` 模块 + 双通道鉴权 ✅ | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
-| T3 | 4 个只读工具 | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
+| T3 | 4 个只读工具 ✅ | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
 | T4 | 卡片 Assembler + demo 页 | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
 | T5 | FAQ BM25 + Graph + SSE | 无命中转人工；五类事件 + `login_required`；断线可续 | Step 5 + Step 6 |
 | T6 | JUnit 13 条 + Python 交叉 | 两边结论一致；不一致先查 Java | Step 7 |
@@ -90,6 +92,8 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | **9**（**已实测，2026-12-07 回填**） | **Boot 3.5.14 + Spring AI 1.1.2 + Extensions 1.1.2.3 实跑通过**（启动 / Chat 非空 / `@Tool` 被真调用，三条全中）。**修正两条原判断**：① `spring-ai-alibaba-bom 1.1.2.2` **不管理** `spring-ai-alibaba-starter-dashscope`（它只管 Graph / agent-framework / studio 等主线），只引它会直接 POM 解析失败：`'dependencies.dependency.version' for com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:jar is missing`；② 因此 **`extensions-bom 1.1.2.3` 是必需项**，不是可选优化。另：2.x 线要求 Boot 4.1/4.2，本项目无法升级 | 本机实测（探针 `ai-p0-probe-min`，JDK 21 运行时 / release 17） | `mall-ai` 必须**同时** import 两个 BOM：`spring-ai-alibaba-bom 1.1.2.2`（Graph 用）+ `spring-ai-alibaba-extensions-bom 1.1.2.3`（模型 starter 用）；Spring AI 核心由传递依赖锁定 `1.1.2`，**不要显式写版本** | 打开 `mall-ai/pom.xml` 时先对这两个 BOM 做一次 `mvn help:effective-pom` 自检 |
 | **10** | **Spring AI 官方 Elasticsearch `VectorStore` starter 通常对齐 ES 8.x client**，而本项目 `mall-search` 是 **7.17.3**（无原生 `_knn`） | 生态现状推断，**未实测** | 「引入 Spring AI 就能复用现有 ES」的假设**可能不成立** | P1 先不引入 Spring AI VectorStore，检索走 `mall-search` 的 BM25；确实需要向量时再评估自研适配器 |
 | **11**（T2 实测，2026-12-07） | **`mall-common` 传递依赖了 `spring-boot-starter-web`**，所以任何依赖它的模块都是 **Servlet 栈**；`spring-ai-alibaba-graph-core 1.1.2.2` 的 `StateGraph` 在 Boot 3.5.14 上**编译与执行均正常**（`GraphSmokeTest`） | 本地实读 + 单测 | ① SSE 不能用 WebFlux 写法（`Flux<ServerSentEvent>`），要用 `SseEmitter`；② Graph 编排不需要退回自研循环；③ 两个 BOM 放 `mall-ai` 模块内即可，无需污染根 pom | `mall-ai/pom.xml` 不引 webflux；Step 6 的 SSE 片段按 `SseEmitter` 写 |
+| **12**（T3 实测，2026-12-07） | **Spring AI 1.1.2 执行工具时不在请求线程**：只用 `ThreadLocal` 传身份，工具里 `memberId` 恒为 null（联调表现为模型误答「请先登录」） | 本地实跑（桩 portal + 真实模型） | 工具身份必须走 Spring AI `ToolContext`（`.toolContext(map)` + 工具方法声明 `ToolContext` 形参）；`ThreadLocal` 只能兜底 | `ToolContextHolder.from(toolContext)`；`ToolContextFilter` 仍负责 `finally` 清理 |
+| **13**（T3 实测，2026-12-07） | **`mall-common` 的 `logback-spring.xml` 把 root 设成 DEBUG**，会把 Apache HttpClient 的请求头原样打进日志——**模型 api-key 与用户 `Authorization` 全明文** | 本地实读日志 | 客服服务的日志里不能出现 key/token | `mall-ai/application.yml` 里把 `root` 压到 `info`、`org.apache.hc`/`org.apache.http` 压到 `warn`（模块级生效，不影响其他模块） |
 
 > 复现命令（在仓库根执行）：
 > ```bash
@@ -361,16 +365,44 @@ python mall-ai-agent/eval/run_eval.py                          # 13/13 PASS
 
 `requirements.txt` 里的 `fastapi / uvicorn / langgraph` **仅在需要起 Python 演示服务时安装**；Java 上线后不需要它们。
 
-### Step 3 · 工具契约层（Java `@Tool` 实现）
+### Step 3 · 工具契约层（Java `@Tool` 实现）✅ **T3 已完成（2026-12-07，4 个只读工具）**
+
+**T3 落地清单（全部在 `mall-ai` 内）**：
+
+| 文件 | 作用 |
+|---|---|
+| `tools/support/ToolResult` | 统一返回 `{code,msg,data}`；**工具永不抛异常**，上游失败翻译成 `UPSTREAM_ERROR` |
+| `tools/support/ToolContextHolder` + `ToolContextFilter` | 身份放 Spring AI `ToolContext`；ThreadLocal 仅兜底，`finally` 清理防线程复用串号 |
+| `tools/support/Guard` | status/sort 白名单、分页收敛、关键词清洗、姓名/手机号脱敏、状态码转人话 |
+| `tools/support/TimeText` | epoch 毫秒 → `yyyy-MM-dd HH:mm`（模型读不懂时间戳） |
+| `client/PortalFeignClient` | 4 个只读接口；会员接口**显式带用户自己的 `Authorization`**，商品接口不带 |
+| `client/dto/*` | 只声明用到的字段（`@JsonIgnoreProperties` 忽略未知），避免 40+ 字段全量喂模型 |
+| `tools/OrderQueryTool` | `queryMyOrders` / `queryOrderDetail`：匿名直接 `login_required`；订单归属二次校验 |
+| `tools/ProductQueryTool` | `searchProducts` / `getProductCardData`：匿名可用；下架过滤 + 过期券过滤 + 无货拦截 |
+
+**实测证据（2026-12-07，本地桩 portal + 真实 `qwen-plus` + 自签 member JWT）**：
+
+| 场景 | 结果 |
+|---|---|
+| 单测 | `OrderQueryToolTest` 9 + `ProductQueryToolTest` 7 + `GraphSmokeTest` 1 = **17/17 PASS** |
+| 已登录问「我的订单到哪了」 | 模型调 `queryMyOrders` → `queryOrderDetail`，回答含 `SN20261207001` / 顺丰速运 / `SF1234567890` |
+| 匿名问「帮我查我的订单」 | `event=login_required`（200，非 401），**未调用 portal** |
+| 匿名问「有没有蓝牙耳机推荐」 | 调 `searchProducts(sort=2)`，回答售价 **169**（促销价），未出现已下架商品、未出现过期券 |
+| 问「订单1001的收货人和手机号」 | 回答 **张\*\*** / **138\*\*\*\*5678**（脱敏生效） |
+| 桩服务日志 | 会员接口均带 `Bearer <token>`；`/product/search` 无 Authorization —— 双通道身份透传符合预期 |
+
+**⚠️ 踩坑（写进事实 #12）**：Spring AI 1.1.2 执行工具时**不在请求线程**。第一版只用 `ThreadLocal` 存身份，工具里 `memberId` 恒为 null，模型于是误答「请先登录」。改用 `ToolContext`（随 prompt 传入、工具签名声明即可拿到）后正常。**跨框架边界的身份传递不要依赖线程。**
+
+**联调做法（本机无 Docker 时的标准姿势）**：`ai.portal.base-url` 指向本地桩服务即可跑通「模型 → 工具 → HTTP → 结构化结果 → 回答」全链路，不需要 MySQL/Nacos/portal。桩脚本见 `mall-ai/dev/stub-portal.ps1`（须以 **UTF-8 BOM** 保存，否则 Windows PowerShell 5.1 会按 ANSI 读成乱码、JSON 直接坏）。
 
 工具契约共 8 个（**P1 只实现前 4 个只读工具**，其余 P2），与设计文档 5.3 节一一对应，URL 前缀经网关为 `http://127.0.0.1:8201/mall-portal`：
 
 | Tool | 真实请求 | 关键点 |
 |---|---|---|
-| `queryMyOrders` | `GET /order/list?status=-1&pageNum=&pageSize=` | `status` 必填（事实 #4）；memberId 由会话注入 |
-| `queryOrderDetail` | `GET /order/detail/{orderId}` | 依赖 `OmsPortalOrderServiceImpl:340,411` 归属校验 |
-| `searchProducts` | `GET /product/search?keyword=&brandId=&productCategoryId=&pageNum=&pageSize=&sort=` | `sort ∈ 0..4`；**返回含下架商品，必须后置过滤** |
-| `getProductCardData` | `GET /product/detail/{id}` | 返回 `PmsPortalProductDetail`，取 `product` / `couponList` |
+| ✅ `queryMyOrders` | `GET /order/list?status=-1&pageNum=&pageSize=` | `status` 必填（事实 #4）；memberId 由 `ToolContext` 注入 |
+| ✅ `queryOrderDetail` | `GET /order/detail/{orderId}` | 依赖 `OmsPortalOrderServiceImpl:340,411` 归属校验，工具内再比一次 memberId |
+| ✅ `searchProducts` | `GET /product/search?keyword=&brandId=&productCategoryId=&pageNum=&pageSize=&sort=` | `sort ∈ 0..4`；**返回含下架商品，必须后置过滤** |
+| ✅ `getProductCardData` | `GET /product/detail/{id}` | 返回 `PmsPortalProductDetail`，取 `product` / `couponList`；过期券必须过滤 |
 | `renderProductCards` | 本地组装，不调外部接口 | LLM 只传 `productIds[]` + `reason` |
 | `queryMyCoupons` | `GET /member/coupon/listHistory` | 会员鉴权 |
 | `createReturnApply` | `POST /returnApply/create` | **P1 默认禁用**，P2 才开 `PendingAction` 确认 |
@@ -386,54 +418,62 @@ python mall-ai-agent/eval/run_eval.py                          # 13/13 PASS
 | `queryMyOrders`、`queryOrderDetail`、`queryMyCoupons` | ❌ | 未登录命中 → 返回 `login_required`，**不返回 401** |
 | `createReturnApply` | ❌ | P1 关闭；P2 起走 `PendingAction` |
 
-身份解析用 `StpMemberUtil.getLoginIdDefaultNull()`（`StpMemberUtil.java:364` 真实存在），**可空**。匿名会话也要有 `session_id`，登录后把 `member_id` 绑到同一 session，避免用户登录后上下文丢失。
+身份来源有两条路，**都不经过工具参数**：
 
-**Java 侧统一返回结构（借鉴 J1 的 `record ToolResult`，与 mall-swarm 的 `CommonResult` 语义对齐但**不混用**）**：
+- **mall-ai 内部**：`MemberAuth` 只验签 JWT 取可空 memberId（不查 Redis 会话）；
+- **工具执行时**：`ToolContext` 携带 `mall-ai.memberId` + `mall-ai.authorization`，工具方法声明 `ToolContext` 形参即可取到（见事实 #12）。
+
+> 原方案写的是「`ToolContextHolder` 用 `ThreadLocal`，或从 Graph state 取」。T3 实测证明 **ThreadLocal 单独用不行**：Spring AI 执行工具时可能换线程。现在 ThreadLocal 只用于 Controller 侧读 `Authorization`，工具一律走 `ToolContext`。
+
+匿名会话也要有 `session_id`，登录后把 `member_id` 绑到同一 session，避免用户登录后上下文丢失。
+
+**统一返回结构（实际落地版）**：
 
 ```java
 public record ToolResult(int code, String msg, Object data) {
-    public static ToolResult ok(Object data)   { return new ToolResult(0, "success", data); }
-    public static ToolResult fail(int c, String m) { return new ToolResult(c, m, null); }
+    public static final int OK = 0, INVALID_ARG = 4001, NOT_FOUND = 4004,
+                            LOGIN_REQUIRED = 4010, FORBIDDEN = 4030, UPSTREAM_ERROR = 5001;
+    public static ToolResult ok(Object data) { return new ToolResult(OK, "success", data); }
+    public static ToolResult loginRequired() { return fail(LOGIN_REQUIRED, "该问题需要登录后才能查询，请提示用户先登录。"); }
+    public static ToolResult upstreamError() { return fail(UPSTREAM_ERROR, "暂时无法查询，请稍后再试。"); }
 }
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class OrderQueryTool {
     private final PortalFeignClient portal;
 
-    @Tool(description = "查询当前登录会员的订单列表。status: -1 全部 / 0 待付款 / 1 待发货 / 2 已发货 / 3 已完成 / 4 已关闭")
+    @Tool(name = "queryMyOrders", description = "查询当前登录会员自己的订单列表……")
     public ToolResult queryMyOrders(
-            @ToolParam(description = "订单状态，用户未说明时传 -1") Integer status,
-            @ToolParam(description = "页码，默认 1", required = false) Integer pageNum) {
+            @ToolParam(description = "订单状态 …… 缺省 -1", required = false) Integer status,
+            @ToolParam(description = "页码，缺省 1", required = false) Integer pageNum,
+            ToolContext toolContext) {                       // ← 身份从这里来，不是工具参数
 
-        int st = Guard.allowedStatus(status);          // 白名单 -1..4，越界直接校正
-        Long memberId = ToolContextHolder.require();   // ← 服务端注入，绝不从模型参数读
+        ToolContextHolder.Context ctx = ToolContextHolder.from(toolContext);
+        if (!ctx.loggedIn()) return ToolResult.loginRequired();
+        int st = Guard.orderStatus(status);                  // 白名单 -1..4，越界收敛
         try {
-            CommonPage<PmsProduct> page = unwrap(portal.orders(memberId, st, pageNum, 10));
-            return ToolResult.ok(page.getList());
-        } catch (PortalException e) {
-            return ToolResult.fail(5001, "暂时无法查询订单");   // 异常在工具内消化，不抛给模型
+            CommonResult<CommonPage<PortalOrder>> resp =
+                    portal.listOrders(ctx.authorization(), st, Guard.pageNum(pageNum), 5);
+            ...
+        } catch (Exception e) {
+            return ToolResult.upstreamError();               // 异常在工具内消化，不抛给模型
         }
     }
 }
 ```
 
-`ToolContextHolder` 是本方案自建的 `ThreadLocal`（或从 Graph state 取），在节点进入工具前由服务端写入当前 `memberId` / `requestId`。**Spring AI 的 `@Tool` 方法签名里不出现 memberId 参数**，这是防越权的结构性保证，而不是靠 prompt 约束。
+**ToolResult 的 code 语义**（前端 / 审计 / 模型三方共用）：`0` 成功；`4010` 需登录（前端弹登录，**不是** HTTP 401）；`4004` 不存在 / 已下架 / 无货；`4030` 越权；`5001` 上游不可用；`4001` 参数非法。
 
 **剥 `CommonResult` 的统一写法**：
 
 ```java
-@SuppressWarnings("unchecked")
-private <T> T unwrap(CommonResult<?> resp) {
-    if (resp.getCode() != 200) throw new PortalException(resp.getMessage());
-    return (T) resp.getData();
-}
-// /product/search 额外剥一层分页
-CommonPage<PmsProduct> page = unwrap(portal.searchProducts(...));
-List<PmsProduct> list = page.getList();
+// CommonResult.code 是业务码（200 才算成功），HTTP 状态码在这里不代表业务结果
+if (resp == null || resp.getCode() != 200) return ToolResult.upstreamError();
 ```
 
-**工具 schema 不手写**：Spring AI 由 `@Tool` / `@ToolParam` 自动生成给模型的 JSON Schema；若需对外 OpenAPI（Dify 导入 / 前端调试），用 springdoc 暴露，避免契约与实现漂移。
+**工具 schema 不手写**：Spring AI 由 `@Tool` / `@ToolParam` 自动生成给模型的 JSON Schema；`ToolContext` 形参不进 schema。若需对外 OpenAPI（Dify 导入 / 前端调试），用 springdoc 暴露，避免契约与实现漂移。
 
 ### Step 4 · ProductCardAssembler（本方案最核心的一段代码）
 
@@ -885,15 +925,17 @@ com.macro.mall.ai
 ├── config/AiProperties.java   ✅ T2  只放有代码消费的配置
 ├── guard/MemberIntent.java    ✅ T2  会员意图确定性兜底（T5 交给 Graph 路由后仍保留，作为兜底）
 ├── controller/AiChatController.java  ✅ T2  /chat 匿名 + /session/me 会员路径 + login_required 事件
-├── agent/      ⬜ T5  AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
-├── tools/      ⬜ T3  OrderQueryTool、ProductQueryTool …
-│   └── support/ ⬜ T3  ToolResult、ToolContextHolder、ToolEvents
+├── tools/      ✅ T3  OrderQueryTool、ProductQueryTool
+│   ├── dto/    ✅ T3  OrderSummaryView、OrderDetailView、ProductSearchView、ProductCardView
+│   └── support/ ✅ T3  ToolResult、ToolContextHolder、ToolContextFilter、Guard、TimeText
+├── client/     ✅ T3  PortalFeignClient（SearchFeignClient 不需要：P1 检索走本地 BM25）
+│   └── dto/    ✅ T3  PortalOrder、PortalOrderItem、PortalProduct、PortalProductDetail、PortalCoupon、PortalSkuStock
 ├── card/       ⬜ T4  ProductCardAssembler、ProductCard
 ├── kb/         ⬜ T5  FaqRetriever（P1 BM25）
-├── client/     ⬜ T3  PortalFeignClient、SearchFeignClient
 ├── session/    ⬜ T5  SessionService（Redis 30min + MySQL 持久化）
-├── audit/      ⬜ T3  ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
+├── audit/      ⬜ T6  ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
 ├── handoff/    ⬜ T7  HandoffService
+├── agent/      ⬜ T5  AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
 └── confirm/    ⬜ P2  PendingActionService、PendingAction
 ```
 
@@ -921,6 +963,18 @@ com.macro.mall.ai
 - [x] Graph 最小图冒烟：`StateGraph` 编译 + 执行 + 读回状态（`GraphSmokeTest` 1/1）
 - [x] `local` profile 下**不依赖 Nacos / MySQL / Redis** 可启动（`Tomcat ... 8088`）
 - [ ] 网关运行态：`/mall-ai/**` 路由 + 白名单 + `SaRouter` 双通道（配置与代码已就位、编译通过；需 Nacos + Redis，本机未起容器，留 P2 首日验证）
+
+**T3 工具层——✅ 2026-12-07 全过**
+- [x] 4 个只读工具落地：`queryMyOrders` / `queryOrderDetail` / `searchProducts` / `getProductCardData`
+- [x] `mvn -pl mall-ai test -DskipTests=false -Dtest=OrderQueryToolTest,ProductQueryToolTest,GraphSmokeTest` → **17/17 PASS**
+- [x] 匿名问会员问题 → `login_required`，**portal 零调用**、无订单数据泄露
+- [x] 订单归属二次校验：拿别人订单 → `4030`
+- [x] 参数越界收敛：`status=99 → -1`、`pageNum=0 → 1`（单测断言真实发往 portal 的值）
+- [x] 下游异常 → `5001` 且**不抛异常**给模型
+- [x] 商品搜索过滤下架/删除；卡片数据过滤过期券（事实 #6）；无货/下架返回 `4004`
+- [x] 姓名与手机号脱敏：`张三丰 → 张**`、`13812345678 → 138****5678`
+- [x] 双通道身份透传：会员接口带 `Bearer`，商品接口不带（桩服务日志可证）
+- [x] 桩 portal 全链路：模型 → 工具 → HTTP → 回答（真实 `qwen-plus`）
 
 **P1 最小可用**
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS
