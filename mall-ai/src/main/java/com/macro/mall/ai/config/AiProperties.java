@@ -21,6 +21,21 @@ public class AiProperties {
 
     private Compliance compliance = new Compliance();
 
+    private Retrieval retrieval = new Retrieval();
+
+    @Data
+    public static class Retrieval {
+
+        /**
+         * BM25 归一化分阈值（与 Python AI_MIN_RETRIEVAL_SCORE 默认 0.35 一致）。
+         * 低于阈值视为无命中，转人工，不把低相关文档喂给模型。
+         */
+        private double minScore = 0.35;
+
+        /** 检索返回的候选文档数（设计 5.4：Top5） */
+        private int topK = 5;
+    }
+
     @Data
     public static class Model {
 

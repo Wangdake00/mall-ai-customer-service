@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.7 ｜ 2026-12-07 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.8 ｜ 2026-12-17 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
+>
+> **v1.8 变更（T5 核心落地，2026-12-17）**：① `kb/FaqRetriever` 复刻 Python 中文 bigram BM25（含「至少 1 个长度 ≥2 bigram 命中」硬门槛与 `minScore=0.35` 阈值），分数与 Python 基线逐条一致；② `agent/AgentState` + `AiGraphConfig` + 6 个节点（guard / intent_router / retrieve / generate / verify / respond）落地，`/chat` 与 `/chat/stream` 共用同一张图；③ SSE 改为真实增量：`message_delta` 逐段下发 → `message(streamed=true)` 收尾 → `product_card` / `handoff` → `done`，demo 页同步支持增量渲染；④ 新增确定性命中 `handoff`（无命中 / 注入 / 投诉）、`login_required` 不调模型不调 portal；⑤ 单测 43 条全过（+14），桩 portal 真实模型联调五条链路通过；⑥ **T5 未完成项**：断线续传（`Last-Event-ID`）、`session/SessionService` 跨轮上下文、`clarification` 事件、会话级卡片频控——转入 T6 前先补或单列清单。
 >
 > **v1.7 变更（T4 落地，2026-12-07）**：① `ProductCardAssembler` 四步逻辑落地（状态硬过滤 / 实时重取 / 服务端生成字段 / 可追溯断言）；② 新增 `POST /chat/stream`（`SseEmitter`）与事件契约 `message`/`product_card`/`done`/`login_required`/`error`；③ demo 渲染页 `/demo/chat.html`（headless 截图验收）；④ **出卡改为服务端确定性**——模型只调搜索不出卡是实测问题（事实 #14）；⑤ 单测 29 条全过。
 >
@@ -21,7 +23,7 @@
 > ② **主线从 Python 改为 Java 模块 `mall-ai`**；已交付的 `mall-ai-agent/` **降级为离线评估基线与契约参考实现**，不接入线上链路；
 > ③ 新增 `PendingAction` 确认状态机与「工具执行真实性」两项验收。
 >
-> **事实边界**：`mall-ai-agent/` 实现的是「工具契约 / 商品卡片组装 / FAQ 检索 / 状态机编排 / SSE / 确定性评估」的**可运行框架**，LLM 生成层可插拔（无 key 走规则式 Stub）。它**未接入真实模型、未承载线上流量、无 A/B 数据**，不能表述为「已实现 AI 客服」。**Java 侧 `mall-ai` 尚未创建，Spring AI Alibaba 的版本兼容性尚未实测**——这是本手册第一个要消除的不确定性。
+> **事实边界**：`mall-ai-agent/` 实现的是「工具契约 / 商品卡片组装 / FAQ 检索 / 状态机编排 / SSE / 确定性评估」的**可运行框架**，LLM 生成层可插拔（无 key 走规则式 Stub）。它**未接入真实模型、未承载线上流量、无 A/B 数据**，不能表述为「已实现 AI 客服」。Java 侧 `mall-ai` 已落地到 **T5 核心**（Boot 3.5.14 / Spring AI 1.1.2 / Alibaba 1.1.2.3 兼容性与真实 `qwen-plus` 联调均已实测），但**未上线、无业务指标，网关运行态与 Nacos 配置导入未验证**。
 
 ---
 
@@ -37,8 +39,8 @@
 |---|---|
 | 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
 | 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
-| 已交付资产 | `mall-ai/`：双通道鉴权（T2）+ 4 个只读工具（T3）+ **卡片组装 + SSE + demo 页（T4）**，29 条单测；`mall-ai-agent/` 离线基线 13/13 PASS |
-| 未交付 | Graph 编排/BM25/增量 SSE（T5）、13 条 JUnit 全量（T6）、留言工单（T7） |
+| 已交付资产 | `mall-ai/`：双通道鉴权（T2）+ 4 个只读工具（T3）+ **卡片组装 + SSE + demo 页（T4）** + **FAQ BM25 / Graph 编排 / 增量 SSE（T5 核心）**，43 条单测；`mall-ai-agent/` 离线基线 13/13 PASS |
+| 未交付 | T5 遗留：断线续传（`Last-Event-ID`）、`session/SessionService` 跨轮上下文、`clarification` 事件、会话级卡片频控；T6 13 条 JUnit 全量 + Python 交叉；T7 留言工单 |
 | 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
 
 ### 四阶段与关闭条件
@@ -46,7 +48,7 @@
 | 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
 |---|---|---|---|
 | **P0 最小验证** ✅（2026-12-07 通过） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
-| **P1 最小可用**（进行中：T2 ✅ T3 ✅ T4 ✅ → T5） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
+| **P1 最小可用**（进行中：T2 ✅ T3 ✅ T4 ✅ T5 核心 ✅ → T5 遗留 + T6） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
 
@@ -68,7 +70,7 @@
 | T2 | 建 `mall-ai` 模块 + 双通道鉴权 ✅ | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
 | T3 | 4 个只读工具 ✅ | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
 | T4 | 卡片 Assembler + demo 页 ✅ | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
-| T5 | FAQ BM25 + Graph + SSE | 无命中转人工；五类事件 + `login_required`；断线可续 | Step 5 + Step 6 |
+| T5 | FAQ BM25 + Graph + 增量 SSE ◐ 核心已落地（2026-12-17） | 已完成：无命中→handoff、`message_delta` 增量、`handoff` / `login_required`；**待补**：断线续传、`clarification`、会话上下文与卡片频控 | Step 5 + Step 6 |
 | T6 | JUnit 13 条 + Python 交叉 | 两边结论一致；不一致先查 Java | Step 7 |
 | T7 | 留言工单闭环 | 工单可查、通知可达、五段式交接单、bot-only 话术 | Step 6.5 |
 
@@ -97,6 +99,8 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | **12**（T3 实测，2026-12-07） | **Spring AI 1.1.2 执行工具时不在请求线程**：只用 `ThreadLocal` 传身份，工具里 `memberId` 恒为 null（联调表现为模型误答「请先登录」） | 本地实跑（桩 portal + 真实模型） | 工具身份必须走 Spring AI `ToolContext`（`.toolContext(map)` + 工具方法声明 `ToolContext` 形参）；`ThreadLocal` 只能兜底 | `ToolContextHolder.from(toolContext)`；`ToolContextFilter` 仍负责 `finally` 清理 |
 | **13**（T3 实测，2026-12-07） | **`mall-common` 的 `logback-spring.xml` 把 root 设成 DEBUG**，会把 Apache HttpClient 的请求头原样打进日志——**模型 api-key 与用户 `Authorization` 全明文** | 本地实读日志 | 客服服务的日志里不能出现 key/token | `mall-ai/application.yml` 里把 `root` 压到 `info`、`org.apache.hc`/`org.apache.http` 压到 `warn`（模块级生效，不影响其他模块） |
 | **14**（T4 实测，2026-12-07） | **模型经常只调 `searchProducts` 就直接说「已为你推荐」，不会主动再调 `getProductCardData`**；且会把搜索结果里的 `stock=50` 原样说给用户 | 本地实跑 | ① 出卡不能依赖模型自觉——由服务端在搜索时对首条结果确定性出卡；② 搜索返回值不下发具体库存，只给「有货/无货」 | `ProductQueryTool.searchProducts` 内部 `collectTopCard()`；`ProductSearchView.Item` 用 `stockHint` 代替 `stock` |
+| **15**（T5 实测，2026-12-17） | **`SseEmitter` 的发送必须在独立工作线程执行**：在 Controller 方法内同步跑完 Graph 再返回，事件会缓冲到方法结束才一次性刷新，前端看不到增量；`ChatClient.stream()` + `@Tool` 在 Boot 3.5.14 下正常（真实 `qwen-plus` 逐段下发 `message_delta`） | 本地实跑（桩 portal + 真实模型，`/chat/stream`） | SSE 入口用专用 `ExecutorService` 跑图；请求线程只负责捕获 `ToolContext`（身份 / Authorization）进 `AgentState`，不能把 `ThreadLocal` 带到工作线程 | `AiGraphConfig#aiChatExecutor` + `AiChatController#stream`；节点内 `sink.streaming()` 决定是否发 delta |
+| **16**（T5 实测，2026-12-17） | **本地未起 Redis 时 `/actuator/health` 返回 503**（`RedisReactiveHealthIndicator` 连接 `localhost:6379` 被拒），但 `/chat`、`/chat/stream` 正常 | 本地实跑（`local` profile） | 本地就绪判断不能拿 actuator 200 当唯一判据；`local` profile 只需端口可连 + 日志 `Started MallAiApplication` | 本地联调用 `/chat` 探活或检查日志；Redis / Nacos 联调留到网关运行态一起验 |
 
 > 复现命令（在仓库根执行）：
 > ```bash
@@ -531,13 +535,15 @@ if (!traceable(card, p)) return Optional.empty();
 
 | event | data |
 |---|---|
-| `message` | `{answer, model, degraded, login, sessionId, aiDisclosure}`（**不含 cards**，避免前端重复渲染） |
-| `product_card` | `ProductCard` 全量 JSON（一卡一事件） |
+| `message_delta`（T5 增量） | `{sessionId, requestId, delta}`（SSE 流式时先于 `message` 逐段下发；JSON `/chat` 不发） |
+| `message` | `{answer, model, degraded, login, sessionId, streamed, reason, aiDisclosure}`（**不含 cards**，避免前端重复渲染；`streamed=true` 表示文本已由 delta 渲染，本事件只收尾） |
+| `product_card` | `ProductCard` 全量 JSON（一卡一事件，当前单轮 ≤1 张） |
+| `handoff` | `{sessionId, reason, message}`（`reason ∈ no_retrieval_hit/prompt_injection/complaint/user_requested`；T7 接工单后补 `ticket_id`/`eta`/`query_url`） |
 | `login_required` | `{message, sessionId, aiDisclosure}` |
-| `done` | `{sessionId, reason, aiDisclosure}`；`reason ∈ ok/member_intent/model_disabled/model_error` |
+| `done` | `{sessionId, requestId, reason, aiDisclosure}`；`reason ∈ ok/member_intent/no_retrieval_hit/prompt_injection/complaint/user_requested/model_disabled/model_error` |
 | `error` | `{message, aiDisclosure}`（服务端异常兜底） |
 
-> T4 的 `message` 是**一次性**事件（模型同步返回）；T5 接 Graph 后再拆成增量 delta，事件名与字段保持不变，前端不用改。
+> T5 已把 T4 的一次性 `message` 拆成 `message_delta` 增量 + `message(streamed=true)` 收尾；字段向后兼容，只认旧事件的前端仍可拿到完整 answer。`clarification` 事件尚未实现（见 T5 遗留）。
 
 ![demo 页渲染效果](assets/t4-demo-chat.png)
 
@@ -545,7 +551,16 @@ if (!traceable(card, p)) return Optional.empty();
 
 **Java 特有的坑**：`BigDecimal.toString()` 可能产出 `299` 也可能 `299.00`。卡片价格必须统一 `setScale(2, RoundingMode.HALF_UP)`，否则与原始响应的字符串对比断言会**假失败**，且用户看到的金额格式不一致。
 
-### Step 5 · RAG：P1 用 BM25，起 ES 后再切混合检索
+### Step 5 · RAG：P1 用 BM25，起 ES 后再切混合检索 ✅ **T5 已落地（2026-12-17，Java 复刻 Python 算法）**
+
+**落地文件**：`mall-ai/.../kb/FaqDoc.java`、`kb/FaqRetriever.java`、`mall-ai/src/main/resources/kb/faq_seed.json`（从 `mall-ai-agent/data/faq_seed.json` 复制）；单测 `FaqRetrieverTest` **7 条**。
+
+- 分词与计分逐行对齐 `mall-ai-agent/app/retriever.py`：去空白后中文按单字 + 相邻 bigram、英文数字按 2-gram；**至少命中 1 个长度 ≥2 的 bigram** 才计分；`minScore=0.35`、`topK=5`（`AiProperties.Retrieval`）。
+- 与 Python 同语料实测分数一致（单测断言容差 `2e-4`）：「订单未支付多久自动取消」→ `faq-order-overtime` **0.9071**（raw 29.3053）；「发货后多久自动确认收货」→ `0.9129`；「优惠券使用门槛」→ `0.8631`；无关 query 返回空。
+- 无命中不调模型、不出卡，直接 `handoff(no_retrieval_hit)`（见 Step 6）；FAQ 回答必须带命中的 `doc_id` 引用，`VerifyNode` 在模型漏标时由服务端补发「（来源：doc_id）」。
+- 升级 ES 时只替换 `FaqRetriever.search()`，Graph 节点与事件契约不变（P2）。
+
+**以下是原始方案说明（保留作对照）**：
 
 本机没有 ES（事实 #2），且 Spring AI 的 ES `VectorStore` 与 7.17.3 可能不兼容（事实 #10）。因此 **P1 不引入向量库**：
 
@@ -570,7 +585,17 @@ if (!traceable(card, p)) return Optional.empty();
 
 **中文分词的坑（必须注意）**：Lucene 默认 `StandardAnalyzer` 对中文按单字切分，会**复现 Python 骨架当初的单字误召回问题**。必须用 `SmartChineseAnalyzer` 或自建 bigram 过滤器，并保留「**至少一个长度 ≥2 的词命中才计分**」这条硬门槛——它是骨架实测中修掉真实缺陷后补上的（见附录 A.2），不是可选优化。
 
-### Step 6 · Graph 状态机与 SSE（Java）
+### Step 6 · Graph 状态机与 SSE（Java）✅ **T5 核心已落地（2026-12-17）**
+
+**实际结构**（与下方原方案示意图略有差异，以实际代码为准）：
+
+- `agent/AgentState.java`（单轮状态，挂 `AgentState.KEY`）、`agent/AiGraphConfig.java`（`StateGraph` + 条件边）、`agent/AiEventSink.java`（NOOP/SSE 两种出口）。
+- 6 个节点：`guard`（提示词注入拦截）→ `intent_router`（确定性路由：faq / assistant / login_required / handoff）→ `retrieve`（仅 faq）→ `generate`（FAQ 只喂命中知识条目；assistant 挂 4 个只读工具走 `ToolContext`）→ `verify`（空回答兜底 + FAQ 引用补齐）→ `respond`（按契约发事件）；无命中 / 注入 / 投诉在 `intent_router` 或 `retrieve` 后转 `respond` 发 `handoff`。
+- SSE 事件：`message_delta`（增量文本）→ `message`（完整 answer，`streamed=true`）→ `product_card`（0..1）→ `handoff`（如需）→ `done`；匿名会员意图仅 `login_required` → `done`（HTTP 200）；异常 `error`。`/chat`（JSON）与 `/chat/stream` 共用同一张图。
+- 生成走 `ChatClient.stream()`，在独立 `aiChatExecutor` 线程里执行图（见事实 #15）；API key 不入日志、身份来自服务端 `ToolContext`（事实 #12/#13）。
+- **未完成**：`clarification` 事件；SSE 断线续传（`Last-Event-ID` 事件重放）；跨轮会话（`session/SessionService` + `ChatMemory`）；会话级卡片频控（当前仅单轮 ≤1 张）。以上列入 T5 遗留，不假装已完成。
+
+**以下是原始方案说明（保留作对照）：**
 
 用 **Spring AI Alibaba Graph** 建图，节点顺序与设计 5.1 节一致：
 
@@ -957,19 +982,20 @@ com.macro.mall.ai
 ├── MallAiApplication.java     ✅ T2
 ├── auth/MemberAuth.java       ✅ T2  只验签 JWT、不查 Redis 会话（信任边界见 Step 2）
 ├── config/AiProperties.java   ✅ T2  只放有代码消费的配置
-├── guard/MemberIntent.java    ✅ T2  会员意图确定性兜底（T5 交给 Graph 路由后仍保留，作为兜底）
-├── controller/AiChatController.java  ✅ T2  /chat 匿名 + /session/me 会员路径 + login_required 事件
+├── guard/MemberIntent.java    ✅ T2  会员意图确定性兜底
+├── guard/PromptInjection.java ✅ T5  提示词注入 / SQL 注入式文本检测
+├── controller/AiChatController.java  ✅ T2/T5  /chat + /chat/stream + /session/me，均走同一张 Graph
 ├── tools/      ✅ T3  OrderQueryTool、ProductQueryTool
 │   ├── dto/    ✅ T3  OrderSummaryView、OrderDetailView、ProductSearchView、ProductCardView
 │   └── support/ ✅ T3  ToolResult、ToolContextHolder、ToolContextFilter、Guard、TimeText
 ├── client/     ✅ T3  PortalFeignClient（SearchFeignClient 不需要：P1 检索走本地 BM25）
 │   └── dto/    ✅ T3  PortalOrder、PortalOrderItem、PortalProduct、PortalProductDetail、PortalCoupon、PortalSkuStock
 ├── card/       ✅ T4  ProductCard、ProductCardAssembler、CardCollector
-├── kb/         ⬜ T5  FaqRetriever（P1 BM25）
-├── session/    ⬜ T5  SessionService（Redis 30min + MySQL 持久化）
+├── kb/         ✅ T5  FaqDoc、FaqRetriever（P1 BM25；resources/kb/faq_seed.json）
+├── session/    ⬜ T5 遗留  SessionService（Redis 30min + MySQL 持久化，跨轮上下文）
 ├── audit/      ⬜ T6  ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
 ├── handoff/    ⬜ T7  HandoffService
-├── agent/      ⬜ T5  AgentState、AiGraphConfig、各 Node（guard / router / retrieve / tool / generate / verify）
+├── agent/      ✅ T5  AgentState、AiGraphConfig、AiEventSink + node/（GuardNode / IntentRouterNode / RetrieveNode / GenerateNode / VerifyNode / RespondNode）
 └── confirm/    ⬜ P2  PendingActionService、PendingAction
 
 src/main/resources/static/demo/chat.html   ✅ T4  demo 渲染页（SSE + 卡片 + AI 标识）
@@ -1020,6 +1046,19 @@ src/main/resources/static/demo/chat.html   ✅ T4  demo 渲染页（SSE + 卡片
 - [x] 过期券不出现在卡片（桩里 2023/2026-11 过期的券被过滤，只留可用券）
 - [x] demo 页 `/demo/chat.html` 200，headless 截图确认文本 + 卡片 + AI 标识都渲染
 - [x] 库存不泄露具体数字（回答只说「有货」）
+
+**T5 FAQ BM25 + Graph + 增量 SSE——◐ 核心已落地（2026-12-17，遗留项见下）**
+- [x] `FaqRetrieverTest` 7 条：分词、三条 FAQ 分数与 Python 一致（0.9071 / 0.9129 / 0.8631）、bigram 硬门槛拒答、引用上下文、阈值过滤
+- [x] `AiGraphTest` 7 条：匿名会员意图 → 仅 `login_required` + `done`；FAQ 离线原文 + 引用；无命中 → `handoff` 不编造；注入 → guard 拦截；登录后订单 → assistant；商品导购不被 FAQ 误路由
+- [x] `mvn -pl mall-ai test -DskipTests=false -Ddocker.skip=true` → **43/43 PASS**
+- [x] 桩 portal + 真实 `qwen-plus` 联调：FAQ SSE 逐段 `message_delta` → `message(streamed=true)` → `done`，回答带来源 `faq-order-overtime`
+- [x] 商品导购 SSE（匿名）：`message_delta` → `message` → `product_card`（`price=169.00`、`deeplink=/pages/product/product?id=1`、`cta=查看商品`、可用券过滤）→ `done`
+- [x] 注入拦截 SSE：`message` → `handoff(prompt_injection)` → `done`，不调模型；无命中 SSE：`handoff(no_retrieval_hit)`，中文文案正常
+- [x] `python mall-ai-agent/eval/run_eval.py` → **13/13 PASS**（仅确定性契约，不是业务指标）
+- [ ] **T5 遗留**：SSE 断线续传（`Last-Event-ID` + 事件缓冲/回放）
+- [ ] **T5 遗留**：`clarification` 事件（多轮槽位追问）
+- [ ] **T5 遗留**：跨轮会话上下文（`session/SessionService`；登录后沿用同一 `session_id` 不丢上下文）
+- [ ] **T5 遗留**：会话级卡片频控（同一会话主动出卡 ≤3 次、用户拒绝后不再出卡；当前仅单轮 ≤1 张）
 
 **P1 最小可用**
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS

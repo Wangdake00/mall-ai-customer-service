@@ -269,6 +269,38 @@
         return bubble;
     }
 
+    // T5 流式：message_delta 逐段追加到同一个气泡；message(streamed=true) 只做收尾，不再新增气泡
+    let streamSpan = null;
+    let streamAll = '';
+
+    function appendDelta(delta, disclosure) {
+        if (!streamSpan) {
+            const row = document.createElement('div');
+            row.className = 'row';
+            const bubble = document.createElement('div');
+            bubble.className = 'bubble';
+            streamSpan = document.createElement('span');
+            bubble.appendChild(streamSpan);
+            if (disclosure) {
+                const d = document.createElement('div');
+                d.className = 'disclosure';
+                d.textContent = disclosure;
+                bubble.appendChild(d);
+            }
+            row.appendChild(bubble);
+            log.appendChild(row);
+            streamAll = '';
+        }
+        streamAll += delta || '';
+        streamSpan.textContent = streamAll;
+        log.scrollTop = log.scrollHeight;
+    }
+
+    function resetStream() {
+        streamSpan = null;
+        streamAll = '';
+    }
+
     function addLoginRequired(payload) {
         const box = document.createElement('div');
         box.className = 'login-required';
@@ -356,8 +388,19 @@
     function handleEvent(evt) {
         const data = evt.data || {};
         switch (evt.event) {
+            case 'message_delta':
+                appendDelta(data.delta || '', data.aiDisclosure);
+                break;
             case 'message':
-                addBotBubble(data.answer || '', data.aiDisclosure);
+                if (data.streamed) {
+                    // 流式回答已由 message_delta 渲染，这里只同步 AI 标识
+                    if (data.aiDisclosure) legal.textContent = data.aiDisclosure;
+                    if (!streamSpan) {
+                        addBotBubble(data.answer || '', data.aiDisclosure);
+                    }
+                } else {
+                    addBotBubble(data.answer || '', data.aiDisclosure);
+                }
                 if (data.aiDisclosure) legal.textContent = data.aiDisclosure;
                 break;
             case 'product_card':
@@ -366,10 +409,14 @@
             case 'login_required':
                 addLoginRequired(data);
                 break;
+            case 'handoff':
+                addBotBubble(data.message || '已记录你的问题，人工客服会在服务时间内回复。');
+                break;
             case 'error':
                 addBotBubble(data.message || '服务开小差了。', data.aiDisclosure);
                 break;
             case 'done':
+                resetStream();
                 break;
             default:
                 console.debug('unknown event', evt);
@@ -382,12 +429,14 @@
         if (!text) return;
         input.value = '';
         addUserBubble(text);
+        resetStream();
         sendBtn.disabled = true;
         try {
             await postStream(text);
         } catch (err) {
             addBotBubble('请求失败：' + err.message);
         } finally {
+            resetStream();
             sendBtn.disabled = false;
             input.focus();
         }

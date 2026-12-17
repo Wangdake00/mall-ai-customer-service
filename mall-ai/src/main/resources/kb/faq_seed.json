@@ -1,0 +1,51 @@
+[
+  {
+    "doc_id": "faq-order-overtime",
+    "title": "订单未支付自动取消时间",
+    "content": "正常订单超过 120 分钟（2 小时）未支付会自动关闭；秒杀订单超时关闭时间为 60 分钟。具体以订单详情页倒计时为准。",
+    "source": "document/sql/mall.sql :: oms_order_setting (1, 60, 120, 15, 7, 7)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-confirm-receive",
+    "title": "自动确认收货与售后时效",
+    "content": "发货后 15 天自动确认收货；自动完成交易 7 天后不能申请售后；订单完成后 7 天自动好评。",
+    "source": "document/sql/mall.sql :: oms_order_setting (1, 60, 120, 15, 7, 7)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-return-reasons",
+    "title": "可选退货原因",
+    "content": "当前启用的退货原因包括：质量问题、尺码太大、颜色不喜欢、7 天无理由退货、发票问题、其他问题、物流问题、售后问题。「价格问题」当前为不启用状态。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (status=1 的 9 条记录)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-threshold",
+    "title": "优惠券使用门槛",
+    "content": "示例券包含全品类通用券（满 100 减 10）、手机分类专用券（满 1000 减 100）等，使用门槛由 min_point 字段决定，0 表示无门槛。注意本地 SQL 中样例券有效期为 2023 年，属于历史演示数据；实际可用券以商品详情页实时返回的 couponList 为准。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 27, 28)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-help-center-empty",
+    "title": "帮助中心知识来源说明",
+    "content": "cms_help 与 cms_help_category 表在原始 SQL 中只有建表语句、没有记录。因此政策类问答当前使用本种子语料，正式上线前必须由运营确认并替换为审核发布的政策文档。",
+    "source": "document/sql/mall.sql :: cms_help (0 rows)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-human-handoff",
+    "title": "转人工客服",
+    "content": "当问题超出知识范围、涉及写操作（退货申请、取消订单）、投诉纠纷或连续两次未解决时，客服会携带上下文摘要、引用文档与已展示的商品卡片转接人工，无需重复描述。",
+    "source": "docs/ai-customer-service-proposal.md 第 5.5 节（设计约定，待实现）",
+    "verified": false
+  },
+  {
+    "doc_id": "faq-price-policy",
+    "title": "价格与库存口径",
+    "content": "商品价格、促销价、库存与可用优惠券一律以商品详情页实时数据为准，客服不承诺具体库存数字与到货时效，不使用绝对化价格表述。",
+    "source": "docs/ai-customer-service-proposal.md 第 6.7 节（设计约定，待实现）",
+    "verified": false
+  }
+]
