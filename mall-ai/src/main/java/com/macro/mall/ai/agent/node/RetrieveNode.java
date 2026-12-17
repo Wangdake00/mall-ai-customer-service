@@ -27,6 +27,13 @@ public class RetrieveNode {
             return Map.of(AgentState.KEY, state);
         }
         List<FaqRetriever.Hit> hits = retriever.search(state.getMessage());
+        // 跨轮追问兜底：本轮单独检索无命中时，拼上一轮用户问题再检一次（「那确认收货呢」类追问）
+        if (hits.isEmpty() && state.getSession() != null) {
+            String previous = state.getSession().lastUserMessage();
+            if (previous != null && !previous.isBlank() && !previous.equals(state.getMessage())) {
+                hits = retriever.search(previous + " " + state.getMessage());
+            }
+        }
         state.setRetrievedDocs(hits);
         if (hits.isEmpty()) {
             state.setHandoff(true);

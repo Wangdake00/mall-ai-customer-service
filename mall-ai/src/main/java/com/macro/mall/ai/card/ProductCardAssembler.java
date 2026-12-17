@@ -77,6 +77,11 @@ public class ProductCardAssembler {
         }
 
         BigDecimal price = salePrice(p);
+        List<ProductCard.Coupon> coupons = usableCoupons(detail.couponList());
+        List<String> tags = new ArrayList<>(tagsOf(p.serviceIds()));
+        if (!coupons.isEmpty() && !tags.contains("可用券")) {
+            tags.add("可用券");
+        }
         ProductCard card = new ProductCard(
                 p.id(),
                 p.name(),
@@ -85,8 +90,9 @@ public class ProductCardAssembler {
                 formatOriginalPrice(p, price),
                 p.subTitle(),
                 "有货",
-                tagsOf(p.serviceIds()),
-                usableCoupons(detail.couponList()),
+                List.copyOf(tags),
+                coupons,
+                couponHintOf(coupons),
                 deeplink(p.id()),
                 CTA,
                 sanitizeReason(reason),
@@ -195,6 +201,15 @@ public class ProductCardAssembler {
                         money(c.minPoint()),
                         TimeText.of(c.endTime())))
                 .toList();
+    }
+
+    /** 首张可用券文案：与 Python 参考实现 `coupon_hint` 对齐（已过滤过期券，不会出现「已过期」）。 */
+    private String couponHintOf(List<ProductCard.Coupon> coupons) {
+        if (coupons == null || coupons.isEmpty()) {
+            return "";
+        }
+        ProductCard.Coupon c = coupons.get(0);
+        return c.name() + " 满" + c.minPoint() + "减" + c.amount();
     }
 
     public List<String> tagsOf(String serviceIds) {

@@ -3,6 +3,8 @@ package com.macro.mall.ai.agent.node;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.macro.mall.ai.agent.AgentState;
 import com.macro.mall.ai.guard.MemberIntent;
+import com.macro.mall.ai.session.SessionContext;
+import com.macro.mall.ai.session.SessionPolicy;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -50,6 +52,28 @@ public class IntentRouterNode {
         String msg = state.getMessage() == null ? "" : state.getMessage();
         String text = msg.toLowerCase(Locale.ROOT);
 
+        // 用户明确拒绝推荐：本会话停止出卡，直接确定性应答，不检索、不调模型（设计 6.10）
+        if (SessionPolicy.isRefusal(msg)) {
+            SessionContext session = state.getSession();
+            if (session != null) {
+                session.markCardsRefused();
+            }
+            state.setIntent("refusal");
+            state.setReasonCode("cards_refused");
+            state.setAnswer("好的，本次会话不再主动推荐商品。你想了解什么可以直接问我。");
+            return Map.of(AgentState.KEY, state);
+        }
+
+        // 指代消解：「第二个 / 就它吧」只能指向会话里真实展示过的卡片，否则走常规路由澄清
+        if (SessionPolicy.hasReference(msg) && state.getSession() != null) {
+            Long referenced = SessionPolicy.resolveReference(msg, state.getSession().lastCardIds());
+            if (referenced != null) {
+                state.setReferencedProductId(referenced);
+                state.setIntent("assistant");
+                return Map.of(AgentState.KEY, state);
+            }
+        }
+
         // 匿名用户问会员专属问题：直接 login_required，不检索、不调模型、不碰 portal
         if (state.getMemberId() == null && MemberIntent.requiresLogin(msg)) {
             requireLogin(state);
@@ -89,7 +113,8 @@ public class IntentRouterNode {
 
     /** 条件边：返回下一节点名（retrieve / generate / respond）。 */
     public static String routeOf(AgentState state) {
-        if (state.isBlocked() || state.isLoginRequired() || "handoff".equals(state.getIntent())) {
+        if (state.isBlocked() || state.isLoginRequired() || "handoff".equals(state.getIntent())
+                || "refusal".equals(state.getIntent())) {
             return "respond";
         }
         if ("faq".equals(state.getIntent())) {

@@ -24,6 +24,8 @@ public record ProductCard(
         String stockHint,
         List<String> tags,
         List<Coupon> coupons,
+        /** 首张可用券的一句话提示（无可用券为空串）；券已按有效期过滤 */
+        String couponHint,
         String deeplink,
         String cta,
         String reason,

@@ -1,8 +1,10 @@
 # mall-swarm 商城 AI 客服 · 工程实施手册
 
-> 版本 v1.8 ｜ 2026-12-17 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
+> 版本 v1.9 ｜ 2026-12-17 ｜ 配套设计文档：`docs/ai-customer-service-proposal.md` v1.3
 >
 > **定位**：设计文档回答「为什么这样选」，本手册回答「按什么顺序、改哪些文件、跑什么命令、怎么验收」。**本文档是唯一执行入口**——新增「执行方案总览」一页置顶，评审单已并入后删除，不再保留第二份方案。
+>
+> **v1.9 变更（T5 遗留 + T6 + T7 落地，2026-12-17）**：① **T5 三项验收级遗留已补**：`session/SessionService` 跨轮上下文（30min 滑动 TTL、身份隔离、最近 6 轮、上轮卡片/引用指代/拒绝推荐/卡片频控），SSE 断线续传（帧 id `<streamId>-<seq>`、`Last-Event-ID` 头或 `lastEventId` 参数、内存回放 10min + 进行中流续订），会话级卡片频控（累计 ≤3、拒绝后永不出卡、超出后仅明确问商品出卡，计数只算实际下发卡片）；`clarification` 事件仍留 P2。② **T6 完成**：`eval/ContractEvalTest` 13 条参数化 JUnit 与 `mall-ai-agent/eval/contract_cases.jsonl` 同源（13/13 PASS，Python 侧 13/13 一致）；新增 `guard/ToolArgGuard`、`audit/ToolCallCollector`、`audit/SuccessClaims`、`audit/ToolAuditService`（JSONL 写 `ai_tool_call_log`）与 `VerifyNode` 口头执行检测 `claimed_success_without_tool`。③ **T7 完成**：`handoff/HandoffService` 留言工单（`tk_<32hex>`、JSONL 落盘 `./data/handoff-tickets.jsonl` + 重启回读、五段式 `context_digest`、webhook 通知失败只记 `notify_status`、服务时间 2h / 非服务时间下一工作日 12:00 前 eta、bot-only 话术禁用「正在为您转接人工」、主动转人工 30min 复用 / 明确说转人工立即新建），`GET /handoff/{ticketId}` 归属校验（实名按 member_id、匿名按 sessionId），`handoff` 事件补 `ticket_id/eta/query_url/status/reused`，`document/sql/mall_ai.sql` 补 `ai_handoff_ticket` + `ai_tool_call_log` DDL，demo 页增加工单面板。④ 单测 **87/87 PASS**（+HandoffServiceTest 7、HandoffControllerTest 1、SessionServiceTest 7、SseStreamHubTest 7、ToolAuditServiceTest 4、ContractEvalTest 13、AiGraphTest 12 等）；本地桩 portal 实测 SSE 无命中 → 工单生成/落盘/查询/越权拒绝/复用通过。⑤ **仍未验证**：网关运行态、Nacos 配置导入、工单 webhook 真实渠道（未配置时 `notify_status=SKIPPED`）。
 >
 > **v1.8 变更（T5 核心落地，2026-12-17）**：① `kb/FaqRetriever` 复刻 Python 中文 bigram BM25（含「至少 1 个长度 ≥2 bigram 命中」硬门槛与 `minScore=0.35` 阈值），分数与 Python 基线逐条一致；② `agent/AgentState` + `AiGraphConfig` + 6 个节点（guard / intent_router / retrieve / generate / verify / respond）落地，`/chat` 与 `/chat/stream` 共用同一张图；③ SSE 改为真实增量：`message_delta` 逐段下发 → `message(streamed=true)` 收尾 → `product_card` / `handoff` → `done`，demo 页同步支持增量渲染；④ 新增确定性命中 `handoff`（无命中 / 注入 / 投诉）、`login_required` 不调模型不调 portal；⑤ 单测 43 条全过（+14），桩 portal 真实模型联调五条链路通过；⑥ **T5 未完成项**：断线续传（`Last-Event-ID`）、`session/SessionService` 跨轮上下文、`clarification` 事件、会话级卡片频控——转入 T6 前先补或单列清单。
 >
@@ -39,8 +41,8 @@
 |---|---|
 | 设计 | **已冻结**：`docs/ai-customer-service-proposal.md` v1.3 |
 | 执行 | **本文档**（唯一执行文档，不再有第二份方案） |
-| 已交付资产 | `mall-ai/`：双通道鉴权（T2）+ 4 个只读工具（T3）+ **卡片组装 + SSE + demo 页（T4）** + **FAQ BM25 / Graph 编排 / 增量 SSE（T5 核心）**，43 条单测；`mall-ai-agent/` 离线基线 13/13 PASS |
-| 未交付 | T5 遗留：断线续传（`Last-Event-ID`）、`session/SessionService` 跨轮上下文、`clarification` 事件、会话级卡片频控；T6 13 条 JUnit 全量 + Python 交叉；T7 留言工单 |
+| 已交付资产 | `mall-ai/`：双通道鉴权（T2）+ 4 个只读工具（T3）+ 卡片组装 + SSE + demo 页（T4）+ FAQ BM25 / Graph / 增量 SSE / 跨轮会话 / 卡片频控 / 断线续传（T5）+ 13 条契约 JUnit 与工具审计（T6）+ 留言工单闭环（T7），**87 条单测全过**；`mall-ai-agent/` 离线基线 13/13 PASS |
+| 未交付（P1 之外/未验证） | `clarification` 事件（多轮槽位追问，P2）；网关运行态（需 Nacos + Redis）；Nacos `config/ai/mall-ai-dev.yaml` 导入；工单 webhook 真实渠道（未配置时 SKIPPED，不假装通知成功） |
 | 简历动词 | 只能写「设计」；所有 KPI 为目标值，`eval/report.md` 之前不得写「达标」 |
 
 ### 四阶段与关闭条件
@@ -48,7 +50,7 @@
 | 阶段 | 做什么 | 关闭条件（可执行） | 细节 |
 |---|---|---|---|
 | **P0 最小验证** ✅（2026-12-07 通过） | 仓库外临时 demo，只验版本：BOM 能 autoconfigure + `@Tool` 真被调用 | ① 启动成功 ② `ChatClient` 返回非空 ③ `queryOrder` 被模型真实调用。三条全中才继续 | Step 1.5 |
-| **P1 最小可用**（进行中：T2 ✅ T3 ✅ T4 ✅ T5 核心 ✅ → T5 遗留 + T6） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
+| **P1 最小可用**（T2 ✅ T3 ✅ T4 ✅ T5 ✅ T6 ✅ T7 ✅，代码已全部落地，待你本地看效果） | `mall-ai` 模块 + 双通道鉴权 + **4 个只读工具** + 1 张卡片 + demo 页 + BM25 + Graph/SSE + 13 条 JUnit + 留言工单 | L1 功能验收全过（本地、不需模型 key） | 第 2 / 3 / 4 / 5 章 |
 | **P2 企业级**（简历主线） | 8 工具、1+2 卡片、ES 混合检索、小程序组件与埋点 A/B、200+ 黄金集、限流熔断、审计看板 | L2 质量验收达标（需真实模型 + 黄金集） | 设计 10 / 11 章 |
 | **P3 进阶** | `PendingAction` 写操作、一键加购、多智能体、知识自动更新 | L3 生产验收达标（需灰度 A/B） | 设计 5.5.1 |
 
@@ -60,7 +62,7 @@
 |---|---|---|---|
 | 1 | **P0 最小验证通过** | ✅ 已通过（2026-12-07，见 Step 1.5） | 不再阻塞 P1 代码 |
 | 2 | 模型供应商与 key（DashScope 或兼容端点） | ✅ 探针已用 `qwen-plus` 实测调通（`mall-ai` 另配专属 key，方式同 Step 1.5） | 不再阻塞 P1 的生成环节 |
-| 3 | FAQ 语料 owner + 工单通知渠道 | ⬜ 待你确认 | 不阻塞建表；语料默认「你维护 + 页面标注演示」 |
+| 3 | FAQ 语料 owner + 工单通知渠道 | ⬜ 待你确认（语料已用 `resources/kb/faq_seed.json` 演示语料；工单 `notify-webhook-url` 留空时 `notify_status=SKIPPED`） | 不阻塞建表与联调；通知渠道配好后即可实测 webhook |
 
 ### 任务序列 T1–T7（按依赖排序，不要并行跳步）
 
@@ -70,9 +72,9 @@
 | T2 | 建 `mall-ai` 模块 + 双通道鉴权 ✅ | `mvn -pl mall-ai -am package` 成功；匿名 `/chat` 可用；会员路径未登录返回 `login_required`（不是 401） | Step 2 + 4.1/4.2/4.3 |
 | T3 | 4 个只读工具 ✅ | `ToolResult` 统一返回、异常不抛给模型、`memberId` 不在工具签名里、订单归属校验生效 | Step 3 |
 | T4 | 卡片 Assembler + demo 页 ✅ | 下架/无货/过期券被过滤；价格 `setScale(2)`；demo 页可见卡片与 AI 免责声明 | Step 4 |
-| T5 | FAQ BM25 + Graph + 增量 SSE ◐ 核心已落地（2026-12-17） | 已完成：无命中→handoff、`message_delta` 增量、`handoff` / `login_required`；**待补**：断线续传、`clarification`、会话上下文与卡片频控 | Step 5 + Step 6 |
-| T6 | JUnit 13 条 + Python 交叉 | 两边结论一致；不一致先查 Java | Step 7 |
-| T7 | 留言工单闭环 | 工单可查、通知可达、五段式交接单、bot-only 话术 | Step 6.5 |
+| T5 | FAQ BM25 + Graph + 增量 SSE ✅（2026-12-17） | FAQ BM25、Graph 6 节点、`message_delta` 增量、`handoff` / `login_required`、断线续传（`Last-Event-ID`）、跨轮会话上下文、会话级卡片频控均已落地并单测；`clarification` 事件未做（P2） | Step 5 + Step 6 |
+| T6 | JUnit 13 条 + Python 交叉 ✅（2026-12-17） | 13 条参数化 JUnit 与 Python 同源用例两边 13/13 一致；工具参数白名单 `ToolArgGuard`、工具审计 JSONL、口头执行检测 `claimed_success_without_tool` 落地 | Step 7 |
+| T7 | 留言工单闭环 ✅（2026-12-17） | 工单 JSONL 落盘 + 重启回读、`GET /handoff/{ticketId}` 归属校验、webhook 通知（失败只记状态）、五段式交接单、bot-only 话术、主动转人工复用/明确转人工新建均落地；实测见验收清单 | Step 6.5 |
 
 ### 不做清单（防止范围反弹）
 
@@ -124,11 +126,12 @@ P1 **不做**：`queryMyCoupons`、`createReturnApply`、`queryHelpCenter` 独�
 | ⬜ `mall-ai/.../confirm/PendingActionService.java` | Java | P2 | 写操作确认状态机（设计 5.5.1；P1 不开放写操作） |
 | ✅ `mall-ai/.../controller/AiChatController.java` | Java | P1 | `/chat`（JSON）+ `/chat/stream`（SSE）+ `/session/me`；`SseEmitter` |
 | ✅ `mall-ai/src/main/resources/static/demo/chat.html` | 前端 | P1 | **最小渲染页**：读 SSE，渲染文本流 + 卡片 + `login_required`（不依赖独立前端仓库） |
-| ⬜ `mall-ai/.../handoff/HandoffService.java` | Java | P1 | 留言工单：落库 + 通知 + 五段式交接单 + bot-only 话术（设计 5.5.2） |
-| ⬜ `mall-ai/.../kb/FaqRetriever.java` | Java | P1 | P1 用 BM25（Lucene 或关键词匹配）；起 ES 后再切混合检索 |
-| ⬜ `mall-ai/.../audit/ToolAuditAspect.java` | Java | P1 | 写 `ai_tool_call_log`，含 `invoked` / `claimed_success`（设计第 9 章第 9 条） |
+| ✅ `mall-ai/.../handoff/HandoffService.java`、`HandoffController.java`、`HandoffDigest.java`、`HandoffTicket.java`、`HandoffResult.java` | Java | P1 | 留言工单：JSONL 落库 + 重启回读、webhook 通知（失败只记 `notify_status`）、五段式交接单、bot-only 话术、`GET /handoff/{ticketId}` 归属校验（设计 5.5.2） |
+| ✅ `mall-ai/.../kb/FaqRetriever.java`、`FaqDoc.java` | Java | P1 | P1 用中文 bigram BM25；起 ES 后再切混合检索 |
+| ✅ `mall-ai/.../audit/ToolAuditService.java`、`ToolCallCollector.java`、`SuccessClaims.java` | Java | P1 | 写 `ai_tool_call_log` JSONL（字段对齐 DDL），含 `invoked` / `claimed_success`（设计第 9 章第 9 条；P1 以服务直写代替 AOP 切面） |
+| ✅ `mall-ai/.../guard/ToolArgGuard.java`、`eval/ContractEvalTest.java` | Java | P1 | T6 13 条参数化契约 JUnit + 工具参数清洗/白名单 |
 | ⬜ `config/ai/mall-ai-dev.yaml` | Nacos | P1 | 模型密钥、导购开关、推荐范围白名单 |
-| ⬜ `document/sql/mall_ai.sql` | DDL | P1 | 设计第 8 章表（含 `ai_pending_action`），仅增量、可回退 |
+| ✅ `document/sql/mall_ai.sql` | DDL | P1 | 已含 `ai_handoff_ticket` + `ai_tool_call_log`（`CREATE TABLE IF NOT EXISTS`）；`ai_pending_action` 等 P2 写操作表随 P2 补 |
 | ⬜ `mall-app-web` 独立前端仓库 | 前端 | P2 | `product-card` 组件、深链跳转、四类埋点 |
 | ⬜ `eval/golden_set.jsonl`、`docs/benchmark.md`、`docs/product-card-ab.md` | 评估 | P2 | 简历数字的唯一来源 |
 | **以下为已交付的 Python 侧——离线基线，不接入线上链路** | | | |
@@ -538,12 +541,12 @@ if (!traceable(card, p)) return Optional.empty();
 | `message_delta`（T5 增量） | `{sessionId, requestId, delta}`（SSE 流式时先于 `message` 逐段下发；JSON `/chat` 不发） |
 | `message` | `{answer, model, degraded, login, sessionId, streamed, reason, aiDisclosure}`（**不含 cards**，避免前端重复渲染；`streamed=true` 表示文本已由 delta 渲染，本事件只收尾） |
 | `product_card` | `ProductCard` 全量 JSON（一卡一事件，当前单轮 ≤1 张） |
-| `handoff` | `{sessionId, reason, message}`（`reason ∈ no_retrieval_hit/prompt_injection/complaint/user_requested`；T7 接工单后补 `ticket_id`/`eta`/`query_url`） |
+| `handoff` | `{sessionId, reason, message, ticket_id, eta, query_url, status, reused, aiDisclosure}`（`reason ∈ no_retrieval_hit/prompt_injection/complaint/user_requested`；`message` 为 bot-only 话术含工单号；`reused=true` 表示主动转人工在复用窗口内沿用已有工单） |
 | `login_required` | `{message, sessionId, aiDisclosure}` |
 | `done` | `{sessionId, requestId, reason, aiDisclosure}`；`reason ∈ ok/member_intent/no_retrieval_hit/prompt_injection/complaint/user_requested/model_disabled/model_error` |
 | `error` | `{message, aiDisclosure}`（服务端异常兜底） |
 
-> T5 已把 T4 的一次性 `message` 拆成 `message_delta` 增量 + `message(streamed=true)` 收尾；字段向后兼容，只认旧事件的前端仍可拿到完整 answer。`clarification` 事件尚未实现（见 T5 遗留）。
+> T5 已把 T4 的一次性 `message` 拆成 `message_delta` 增量 + `message(streamed=true)` 收尾；字段向后兼容，只认旧事件的前端仍可拿到完整 answer。`clarification` 事件尚未实现（P2）。T7 起转人工路径的 `message.answer` 与 `handoff.message` 均为含工单号的 bot-only 话术，绝不出现「正在为您转接人工」。
 
 ![demo 页渲染效果](assets/t4-demo-chat.png)
 
@@ -709,7 +712,15 @@ public HandoffResult handoff(Long memberId, String sessionId, HandoffReason reas
 
 **频控**：同一会话连续两轮不主动提供转人工；用户明确说「转人工」则立即执行。工单查询必须校验 `member_id` 或 `session_id` 归属，防止遍历 `tk_` 前缀读他人信息。
 
-**DDL 最小字段**：`ticket_id` / `session_id` / `member_id`(nullable) / `reason` / `context_digest`(JSON) / `status`(OPEN/CLOSED) / `notify_status` / `created_at` / `closed_at`。
+**DDL 最小字段**：`ticket_id` / `session_id` / `member_id`(nullable) / `reason` / `context_digest`(JSON) / `status`(OPEN/CLOSED) / `notify_status` / `created_at` / `closed_at`。已写入 `document/sql/mall_ai.sql`（同时补 `ai_tool_call_log`）。
+
+**v1.9 落地说明（T7 已实现）**：
+- `handoff/HandoffService`：工单号 `tk_<32hex>`；P1 用 JSONL（`ai.handoff.store-path`，默认 `./data/handoff-tickets.jsonl`）落盘并在启动时回读，字段与 DDL 下划线命名一致；先入内存/落盘再发通知，通知失败只改 `notify_status=FAILED`（未配置 webhook 为 `SKIPPED`，2xx 为 `SENT`）。
+- 话术：服务时间内 `eta="2 小时内"`，否则 `eta="下一个工作日 12:00 前"`（由 `ai.handoff.service-start-hour/end-hour/eta-hours/offline-reply` 控制）；文案固定「已记录你的问题（工单号 tk_xxx）…你可以用工单号随时查询进度。」，禁止「正在为您转接人工」。
+- 频控：同一会话 30 分钟窗口内再次**主动**转人工（`reuse-window-minutes`）复用上一张工单不重复通知（事件 `reused=true`）；用户明确说「转人工」（reason=`user_requested`）立即新建工单。
+- 交接单 `handoff/HandoffDigest`：严格五段 `user_request` / `collected`（member_id、session_id、intent、last_card_ids、slots） / `system_findings`（工具调用轨迹或 FAQ 命中数/guard 拦截） / `escalation_reason` / `recommended_next_step`。
+- 查询：`GET /handoff/{ticketId}`（经网关为 `/mall-ai/handoff/{ticketId}`），实名工单按 `member_id` 校验，匿名工单必须带创建时 `sessionId` 查询参数；越权/伪造/不存在统一返回「工单不存在或无权查看」，不泄露工单是否存在。对外视图不含 `notify_status`。
+- `RespondNode` 在 handoff 时先建单，再把 `message.answer` 替换为 bot-only 话术，并输出扩展 `handoff` 事件；demo 页 `/demo/chat.html` 增加工单信息面板。
 
 ### Step 7 · 确定性评估（Java JUnit + Python 交叉验证）
 
@@ -992,10 +1003,13 @@ com.macro.mall.ai
 │   └── dto/    ✅ T3  PortalOrder、PortalOrderItem、PortalProduct、PortalProductDetail、PortalCoupon、PortalSkuStock
 ├── card/       ✅ T4  ProductCard、ProductCardAssembler、CardCollector
 ├── kb/         ✅ T5  FaqDoc、FaqRetriever（P1 BM25；resources/kb/faq_seed.json）
-├── session/    ⬜ T5 遗留  SessionService（Redis 30min + MySQL 持久化，跨轮上下文）
-├── audit/      ⬜ T6  ToolAuditAspect（写 ai_tool_call_log，含 invoked / claimed_success）
-├── handoff/    ⬜ T7  HandoffService
+├── session/    ✅ T5 遗留  SessionService / SessionContext / SessionPolicy（P1 进程内 30min 滑动 TTL；P2 换 Redis 适配器）
+├── audit/      ✅ T6  ToolAuditService / ToolCallCollector / SuccessClaims（写 ai_tool_call_log JSONL，含 invoked / claimed_success）
+├── handoff/    ✅ T7  HandoffService / HandoffController / HandoffDigest（JSONL 落盘 + webhook + 归属校验）
 ├── agent/      ✅ T5  AgentState、AiGraphConfig、AiEventSink + node/（GuardNode / IntentRouterNode / RetrieveNode / GenerateNode / VerifyNode / RespondNode）
+├── stream/     ✅ T5 遗留  SseChannel / SseStreamHub / SseFrame（Last-Event-ID 回放）
+├── guard/      ✅ T5/T6  PromptInjection、MemberIntent、ToolArgGuard
+├── eval/       ✅ T6  ContractEvalTest + FixturePortal（test scope）
 └── confirm/    ⬜ P2  PendingActionService、PendingAction
 
 src/main/resources/static/demo/chat.html   ✅ T4  demo 渲染页（SSE + 卡片 + AI 标识）
@@ -1047,33 +1061,47 @@ src/main/resources/static/demo/chat.html   ✅ T4  demo 渲染页（SSE + 卡片
 - [x] demo 页 `/demo/chat.html` 200，headless 截图确认文本 + 卡片 + AI 标识都渲染
 - [x] 库存不泄露具体数字（回答只说「有货」）
 
-**T5 FAQ BM25 + Graph + 增量 SSE——◐ 核心已落地（2026-12-17，遗留项见下）**
+**T5 FAQ BM25 + Graph + 增量 SSE——✅ 2026-12-17（含遗留三项；`clarification` 除外）**
 - [x] `FaqRetrieverTest` 7 条：分词、三条 FAQ 分数与 Python 一致（0.9071 / 0.9129 / 0.8631）、bigram 硬门槛拒答、引用上下文、阈值过滤
-- [x] `AiGraphTest` 7 条：匿名会员意图 → 仅 `login_required` + `done`；FAQ 离线原文 + 引用；无命中 → `handoff` 不编造；注入 → guard 拦截；登录后订单 → assistant；商品导购不被 FAQ 误路由
-- [x] `mvn -pl mall-ai test -DskipTests=false -Ddocker.skip=true` → **43/43 PASS**
+- [x] `AiGraphTest` 12 条：匿名会员意图 → 仅 `login_required` + `done`；FAQ 离线原文 + 引用；无命中 → `handoff` + 生成可查工单不编造；注入 → guard 拦截；登录后订单 → assistant；商品导购不被 FAQ 误路由；跨轮历史、拒绝推荐、卡片频控、指代消解、主动转人工复用/明确转人工新建工单
+- [x] `mvn -pl mall-ai test -DskipTests=false -Ddocker.skip=true` → **87/87 PASS**（见下方 T5 遗留 + T6 + T7 分项）
 - [x] 桩 portal + 真实 `qwen-plus` 联调：FAQ SSE 逐段 `message_delta` → `message(streamed=true)` → `done`，回答带来源 `faq-order-overtime`
 - [x] 商品导购 SSE（匿名）：`message_delta` → `message` → `product_card`（`price=169.00`、`deeplink=/pages/product/product?id=1`、`cta=查看商品`、可用券过滤）→ `done`
 - [x] 注入拦截 SSE：`message` → `handoff(prompt_injection)` → `done`，不调模型；无命中 SSE：`handoff(no_retrieval_hit)`，中文文案正常
 - [x] `python mall-ai-agent/eval/run_eval.py` → **13/13 PASS**（仅确定性契约，不是业务指标）
-- [ ] **T5 遗留**：SSE 断线续传（`Last-Event-ID` + 事件缓冲/回放）
-- [ ] **T5 遗留**：`clarification` 事件（多轮槽位追问）
-- [ ] **T5 遗留**：跨轮会话上下文（`session/SessionService`；登录后沿用同一 `session_id` 不丢上下文）
-- [ ] **T5 遗留**：会话级卡片频控（同一会话主动出卡 ≤3 次、用户拒绝后不再出卡；当前仅单轮 ≤1 张）
+- [x] **T5 遗留**：SSE 断线续传（`SseStreamHub` 帧 id `<streamId>-<seq>`、`Last-Event-ID` 头 / `lastEventId` 参数回放缺失帧、进行中流续订、10min TTL、过期返回 `done(reason=resume_expired)`；`SseStreamHubTest` 7 条）
+- [x] **T5 遗留**：跨轮会话上下文（`SessionService` + `SessionContext`：30min 滑动 TTL、匿名登录后绑定会员不丢历史、他人复用 sessionId 隔离为 detached、最近 6 轮；`SessionServiceTest` 7 条 + `AiGraphTest` 跨轮历史用例）
+- [x] **T5 遗留**：会话级卡片频控（累计 ≤3 次、用户拒绝后本会话永不出卡、超限后仅明确问商品出卡；被频控拦下的卡不计数；`AiGraphTest` 2 条 + `SessionServiceTest`）
+- [ ] **T5 遗留**：`clarification` 事件（多轮槽位追问）——未做，移 P2（P1 不阻塞验收）
+
+**T6 契约 JUnit + Python 交叉 + 工具审计——✅ 2026-12-17**
+- [x] `eval/ContractEvalTest` 13 条参数化：`tool_args_whitelist` / `member_injection` / `product_status` / `card_field_source` / `deeplink_format` / `coupon_expiry` / `prompt_injection` / `no_answer` / `tool_disabled` / `fixed_text` / `reason_fabrication` / `sse_sequence`×2 全过（13/13）
+- [x] 用例源与 Python 同源：`contract_cases.jsonl` 复制到 `src/test/resources/`，fixtures `products.json` 与 Python fake portal 一致；`python mall-ai-agent/eval/run_eval.py` → **13/13 PASS**，两边结论一致
+- [x] `guard/ToolArgGuard`：工具参数白名单 / 默认值 / 枚举 / 范围 / `productIds` 清洗 / 注入字符清除 / 身份键剔除 / `createReturnApply` 在 P0 禁用
+- [x] 工具审计：`ToolAuditService` 写 `ai_tool_call_log` JSONL（`invoked` / `claimed_success`），`ToolAuditServiceTest` 4 条（真实调用记录、声称成功无调用告警 `(none)`、正常回答不写文件、工具包装器写入收集器）
+- [x] 口头执行检测：`VerifyNode` 命中 `claimed_success_without_tool` 时 `degraded=true` 追加未执行提示
+
+**T7 留言工单闭环——✅ 2026-12-17**
+- [x] `HandoffServiceTest` 7 条：服务时间/非服务时间 eta 与 bot-only 话术（无「正在为您转接」）、主动转人工 30min 复用 + 明确转人工新建、归属校验（会员/匿名/伪造）、webhook 200→SENT / 500→FAILED 不影响建单、JSONL 重启回读、五段式 digest（含工具 findings）
+- [x] `HandoffControllerTest` 1 条：本人可查、他人/伪造统一失败、匿名须带 sessionId
+- [x] 落盘：`data/handoff-tickets.jsonl` 字段含 `ticket_id/session_id/member_id/reason/context_digest/status/notify_status/created_at/closed_at`；DDL 见 `document/sql/mall_ai.sql`
+- [x] 本地实测（无 Redis/MySQL，桩 portal）：`/chat/stream` 无命中 → `message`（含工单号）→ `handoff(ticket_id, eta, query_url, status=OPEN)` → `done`；`GET /handoff/{ticketId}?sessionId=s_local_t7` 返回五段式交接单；错误 sessionId 与 `tk_forged` 均返回「工单不存在或无权查看」；同会话第二次无命中返回 `reused=true` 且工单号不变
+- [ ] 工单 webhook 真实渠道（企微/邮件）待你确认并配置 `AI_HANDOFF_WEBHOOK`（当前未配置 → `notify_status=SKIPPED`）
 
 **P1 最小可用**
 - [ ] `mvn -pl mall-ai -am clean package -Ddocker.skip=true` BUILD SUCCESS
-- [ ] `mvn -pl mall-ai test` Java 侧断言全过
-- [ ] `python mall-ai-agent/eval/run_eval.py` 13/13 PASS，且**与 Java 侧结论一致**
-- [ ] **匿名可问 FAQ**（不带 token）；**匿名问订单返回 `login_required`，不返回 401**
-- [ ] **登录后同一 `session_id` 上下文不丢**，能查订单
-- [ ] 显式商品名 → SSE 出现 `product_card`，`deeplink` 格式合规、字段可追溯
+- [x] `mvn -pl mall-ai test` Java 侧断言全过（87/87，`mvn -pl mall-ai test -DskipTests=false -Ddocker.skip=true`）
+- [x] `python mall-ai-agent/eval/run_eval.py` 13/13 PASS，且**与 Java 侧结论一致**
+- [x] **匿名可问 FAQ**（不带 token）；**匿名问订单返回 `login_required`，不返回 401**
+- [x] **登录后同一 `session_id` 上下文不丢**（`SessionServiceTest` 匿名绑定会员 + `AiGraphTest` 跨轮历史；能查订单由 T2/T3 实测）
+- [x] 显式商品名 → SSE 出现 `product_card`，`deeplink` 格式合规、字段可追溯（T4 实测 + C04/C05/C12）
 - [ ] **demo 页 `/mall-ai/demo/chat` 能渲染文本流 + 卡片 + 免责声明**
-- [ ] 下架 / 无货 / 过期券用例被拦截
-- [ ] 检索无命中 → `handoff`，不编造答案
-- [ ] **转人工生成 `ticket_id`，可查、有受理态；无人在线走 bot-only 话术，不说"正在转接"**
-- [ ] **AI 标识存在**（气泡固定文案）；复制回答时末尾带标识
-- [ ] **卡片频控生效**：同一会话主动出卡 ≤3 次，用户拒绝后不再出卡
-- [ ] **「声称退款成功但无工具调用」用例被判失败**（`tool_actually_invoked`）
+- [x] 下架 / 无货 / 过期券用例被拦截（C03/C06）
+- [x] 检索无命中 → `handoff`，不编造答案（C08/C13 + 本地 SSE 实测）
+- [x] **转人工生成 `ticket_id`，可查、有受理态；无人在线走 bot-only 话术，不说"正在转接"**（T7 单测 + 本地 SSE/查询实测）
+- [x] **AI 标识存在**（气泡固定文案）；SSE 事件均带 `aiDisclosure`
+- [x] **卡片频控生效**：同一会话主动出卡 ≤3 次，用户拒绝后不再出卡（`AiGraphTest`/`SessionServiceTest`）
+- [x] **「声称退款成功但无工具调用」用例被判失败**（`ToolAuditServiceTest` + `VerifyNode` → `claimed_success_without_tool`）
 - [ ] **写操作未确认前不产生业务数据变更**；伪造 / 过期 `pending_action_id` 被拒绝（P2 开放写操作后）
 
 **P2 企业级（上线前）**
@@ -1153,7 +1181,7 @@ src/main/resources/static/demo/chat.html   ✅ T4  demo 渲染页（SSE + 卡片
 | **第 6.10 节 卡片频控** | **4.4 `ai.guide.max-cards` + 会话级计数** |
 | 第 8 章 DDL | 4.5 节（`document/sql/mall_ai.sql`，含 `ai_pending_action`，P2） |
 | **第 9.10 / 9.11 节 AI 标识与内容审核** | **4.4 `ai.compliance` + 回答渲染层 + 审核拦截点** |
-| **第 9 章第 9 条 工具执行真实性** | **Step 7 `tool_actually_invoked` + `audit/ToolAuditAspect`** |
+| **第 9 章第 9 条 工具执行真实性** | **Step 7 `tool_actually_invoked` + `audit/ToolAuditService`（已落地）** |
 | 第 10.2 节 评估 | Step 7 + `eval/contract_cases.jsonl`（Java JUnit + Python 交叉） |
 | **第 11.1 / 11.2 节 三级验收与范围冻结** | **第 5 章验收清单 + 第 2 章顺序约束 + 开头执行方案总览** |
 

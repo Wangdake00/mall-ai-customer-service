@@ -1,5 +1,6 @@
 package com.macro.mall.ai.tools;
 
+import com.macro.mall.ai.audit.ToolCallCollector;
 import com.macro.mall.ai.card.CardCollector;
 import com.macro.mall.ai.card.ProductCard;
 import com.macro.mall.ai.card.ProductCardAssembler;
@@ -59,7 +60,15 @@ public class ProductQueryTool {
             @ToolParam(description = "页码，从 1 开始，缺省 1", required = false)
             Integer pageNum,
             ToolContext toolContext) {
+        long start = System.nanoTime();
+        ToolResult result = doSearchProducts(keyword, sort, pageNum, toolContext);
+        ToolCallCollector.record(toolContext, "searchProducts",
+                ToolCallCollector.args("keyword", Guard.keyword(keyword), "sort", Guard.productSort(sort),
+                        "pageNum", Guard.pageNum(pageNum)), result, start);
+        return result;
+    }
 
+    private ToolResult doSearchProducts(String keyword, Integer sort, Integer pageNum, ToolContext toolContext) {
         String kw = Guard.keyword(keyword);
         int st = Guard.productSort(sort);
         int pn = Guard.pageNum(pageNum);
@@ -108,7 +117,14 @@ public class ProductQueryTool {
             @ToolParam(description = "推荐理由，8 个字以内的短语，例如「降噪且便宜」", required = false)
             String reason,
             ToolContext toolContext) {
+        long start = System.nanoTime();
+        ToolResult result = doGetProductCardData(productId, reason, toolContext);
+        ToolCallCollector.record(toolContext, "getProductCardData",
+                ToolCallCollector.args("productId", productId, "reason", reason), result, start);
+        return result;
+    }
 
+    private ToolResult doGetProductCardData(Long productId, String reason, ToolContext toolContext) {
         if (!Guard.positiveId(productId)) {
             return ToolResult.invalidArg("productId 必须是正整数");
         }

@@ -3,6 +3,7 @@ package com.macro.mall.ai.agent;
 import com.macro.mall.ai.card.CardCollector;
 import com.macro.mall.ai.card.ProductCard;
 import com.macro.mall.ai.kb.FaqRetriever;
+import com.macro.mall.ai.session.SessionContext;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -49,6 +50,21 @@ public class AgentState {
 
     private AiEventSink sink = AiEventSink.NOOP;
     private CardCollector cardCollector;
+
+    /** 跨轮会话上下文（Controller 在请求线程注入；单测可为 null） */
+    private SessionContext session;
+
+    /** 指代消解结果：「第二个 / 就它吧」解析出的商品 id（仅来自会话已展示卡片） */
+    private Long referencedProductId;
+
+    /** 本轮卡片被会话级频控拦截（用于测试与日志，不改变事件契约） */
+    private boolean cardsSuppressed;
+
+    /** 通过频控后实际下发的卡片（JSON /chat 与 SSE 共用同一份判定结果） */
+    private List<ProductCard> emittedCards = List.of();
+
+    /** 本轮工具调用轨迹（T6 审计与口头执行检测） */
+    private com.macro.mall.ai.audit.ToolCallCollector toolCalls;
 
     private final long createdAt = System.currentTimeMillis();
 

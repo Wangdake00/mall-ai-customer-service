@@ -33,6 +33,16 @@ ai:
     base-url: ${AI_PORTAL_BASE_URL:}
   compliance:
     ai-disclosure: "内容由 AI 生成，仅供参考"
+  handoff:
+    # T7 留言工单：通知渠道（企微/通用 webhook），失败只记 notify_status；空 = SKIPPED
+    notify-webhook-url: ${AI_HANDOFF_WEBHOOK:}
+    notify-timeout-ms: 2000
+    service-start-hour: 9
+    service-end-hour: 21
+    eta-hours: 2
+    offline-reply: "下一个工作日 12:00 前"
+    store-path: ./data/handoff-tickets.jsonl
+    reuse-window-minutes: 30
 sa-token:
   # 与 mall-portal / mall-gateway 保持一致，否则同一枚 token 解析不出 memberId
   token-name: Authorization

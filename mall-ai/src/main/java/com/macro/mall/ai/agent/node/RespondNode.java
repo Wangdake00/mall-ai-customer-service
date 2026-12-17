@@ -5,10 +5,15 @@ import com.macro.mall.ai.agent.AgentState;
 import com.macro.mall.ai.agent.AiEventSink;
 import com.macro.mall.ai.card.ProductCard;
 import com.macro.mall.ai.config.AiProperties;
+import com.macro.mall.ai.handoff.HandoffDigest;
+import com.macro.mall.ai.handoff.HandoffResult;
+import com.macro.mall.ai.handoff.HandoffService;
+import com.macro.mall.ai.session.SessionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -17,6 +22,10 @@ import java.util.Map;
  * <p>顺序：{@code message}（流式时已先发 {@code message_delta}）→ {@code product_card} 若干 →
  * {@code handoff}（如需转人工）→ {@code done}。匿名命中会员意图时只发
  * {@code login_required} → {@code done}（HTTP 200，不是 401）。
+ *
+ * <p><b>转人工（T7）</b>：需要 handoff 时先经 {@link HandoffService} 生成/复用留言工单，
+ * 把 answer 替换为 bot-only 话术（含工单号，不出现"正在为您转接人工"），并在 handoff 事件里
+ * 下发 {@code ticket_id / eta / query_url}。
  */
 @Component
 @RequiredArgsConstructor
@@ -27,12 +36,19 @@ public class RespondNode {
 
     private final AiProperties aiProperties;
 
+    private final SessionService sessionService;
+
+    private final HandoffService handoffService;
+
     public Map<String, Object> apply(OverAllState graphState) {
         AgentState state = AgentStates.of(graphState);
         AiEventSink sink = state.getSink();
         String disclosure = aiProperties.getCompliance().getAiDisclosure();
+        List<ProductCard> emittedCards = List.of();
+        String recordedAssistant;
 
         if (state.isLoginRequired()) {
+            recordedAssistant = LOGIN_REQUIRED_MESSAGE;
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("event", "login_required");
             data.put("sessionId", state.getSessionId());
@@ -40,6 +56,16 @@ public class RespondNode {
             data.put("aiDisclosure", disclosure);
             sink.emit("login_required", data);
         } else {
+            HandoffResult handoffResult = null;
+            if (state.isHandoff()) {
+                Map<String, Object> digest = HandoffDigest.build(state, state.getReasonCode());
+                handoffResult = handoffService.handoff(state.getMemberId(), state.getSessionId(),
+                        state.getReasonCode(), digest, state.getSession());
+                if (!state.isStreamed()) {
+                    state.setAnswer(handoffResult.message());
+                }
+            }
+
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("event", "message");
             data.put("sessionId", state.getSessionId());
@@ -50,20 +76,42 @@ public class RespondNode {
             data.put("streamed", state.isStreamed());
             data.put("reason", state.getReasonCode());
             data.put("aiDisclosure", disclosure);
+            recordedAssistant = state.getAnswer();
             sink.emit("message", data);
 
-            for (ProductCard card : state.cards()) {
+            // 会话级卡片频控（设计 6.10）：拒绝后永不出卡；累计 ≤3 次；超出后仅明确问商品才出卡
+            List<ProductCard> cards = state.cards();
+            if (!cards.isEmpty()) {
+                if (sessionService.cardsAllowed(state.getSession(), state.getMessage())) {
+                    emittedCards = cards;
+                } else {
+                    state.setCardsSuppressed(true);
+                }
+            }
+            for (ProductCard card : emittedCards) {
                 sink.emit("product_card", card);
             }
-            if (state.isHandoff()) {
+            state.setEmittedCards(emittedCards);
+            if (handoffResult != null) {
                 Map<String, Object> handoff = new LinkedHashMap<>();
                 handoff.put("event", "handoff");
                 handoff.put("sessionId", state.getSessionId());
                 handoff.put("reason", state.getReasonCode());
-                handoff.put("message", handoffMessage(state.getReasonCode()));
+                handoff.put("message", handoffResult.message());
+                handoff.put("ticket_id", handoffResult.ticketId());
+                handoff.put("eta", handoffResult.eta());
+                handoff.put("query_url", handoffResult.queryUrl());
+                handoff.put("status", HandoffService.STATUS_OPEN);
+                handoff.put("reused", handoffResult.reused());
+                handoff.put("aiDisclosure", disclosure);
                 sink.emit("handoff", handoff);
             }
         }
+
+        // 记录跨轮上下文（只有被服务端跟踪的会话生效；被隔离的临时上下文写不进去）
+        List<Long> emittedIds = emittedCards.stream().map(ProductCard::productId).toList();
+        sessionService.finishTurn(state.getSession(), state.getMessage(), recordedAssistant,
+                state.getIntent(), emittedIds, state.isHandoff());
 
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("event", "done");
@@ -73,16 +121,5 @@ public class RespondNode {
         done.put("aiDisclosure", disclosure);
         sink.emit("done", done);
         return Map.of(AgentState.KEY, state);
-    }
-
-    static String handoffMessage(String reason) {
-        if (reason == null) {
-            return "已记录你的问题，人工客服会在服务时间内回复。";
-        }
-        return switch (reason) {
-            case "no_retrieval_hit" -> "暂未查到可靠依据，已记录你的问题。";
-            case "prompt_injection" -> "检测到不安全的请求内容，已停止自动回复。";
-            default -> "已记录你的问题，人工客服会在服务时间内回复。";
-        };
     }
 }

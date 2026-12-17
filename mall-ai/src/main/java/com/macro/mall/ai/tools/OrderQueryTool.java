@@ -1,5 +1,6 @@
 package com.macro.mall.ai.tools;
 
+import com.macro.mall.ai.audit.ToolCallCollector;
 import com.macro.mall.ai.client.PortalFeignClient;
 import com.macro.mall.ai.client.dto.PortalOrder;
 import com.macro.mall.ai.client.dto.PortalOrderItem;
@@ -56,7 +57,14 @@ public class OrderQueryTool {
             @ToolParam(description = "页码，从 1 开始，缺省 1", required = false)
             Integer pageNum,
             ToolContext toolContext) {
+        long start = System.nanoTime();
+        ToolResult result = doQueryMyOrders(status, pageNum, toolContext);
+        ToolCallCollector.record(toolContext, "queryMyOrders",
+                ToolCallCollector.args("status", status, "pageNum", pageNum), result, start);
+        return result;
+    }
 
+    private ToolResult doQueryMyOrders(Integer status, Integer pageNum, ToolContext toolContext) {
         ToolContextHolder.Context ctx = ToolContextHolder.from(toolContext);
         if (!ctx.loggedIn()) {
             return ToolResult.loginRequired();
@@ -103,7 +111,14 @@ public class OrderQueryTool {
             @ToolParam(description = "订单 id（不是订单号）；来自 queryMyOrders 的返回", required = true)
             Long orderId,
             ToolContext toolContext) {
+        long start = System.nanoTime();
+        ToolResult result = doQueryOrderDetail(orderId, toolContext);
+        ToolCallCollector.record(toolContext, "queryOrderDetail",
+                ToolCallCollector.args("orderId", orderId), result, start);
+        return result;
+    }
 
+    private ToolResult doQueryOrderDetail(Long orderId, ToolContext toolContext) {
         ToolContextHolder.Context ctx = ToolContextHolder.from(toolContext);
         if (!ctx.loggedIn()) {
             return ToolResult.loginRequired();

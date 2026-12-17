@@ -30,6 +30,9 @@ public final class ToolContextHolder {
     /** 卡片收集器（T4）：工具出卡 → SSE 层发 product_card 事件 */
     public static final String KEY_CARD_COLLECTOR = "mall-ai.cardCollector";
 
+    /** 工具调用审计收集器（T6）：工具计时/结果码 → ai_tool_call_log */
+    public static final String KEY_TOOL_CALLS = "mall-ai.toolCalls";
+
     /**
      * @param memberId      已登录会员 id；匿名为 null
      * @param authorization 原始 Authorization 头（含 Bearer 前缀），用于透传给 mall-portal
@@ -85,6 +88,15 @@ public final class ToolContextHolder {
         }
         Object value = toolContext.getContext().get(KEY_CARD_COLLECTOR);
         return value instanceof CardCollector collector ? collector : null;
+    }
+
+    /** 取本次请求的工具审计收集器；无上下文时返回 null（工具照常执行）。 */
+    public static com.macro.mall.ai.audit.ToolCallCollector toolCallsOrNull(ToolContext toolContext) {
+        if (toolContext == null || toolContext.getContext() == null) {
+            return null;
+        }
+        Object value = toolContext.getContext().get(KEY_TOOL_CALLS);
+        return value instanceof com.macro.mall.ai.audit.ToolCallCollector collector ? collector : null;
     }
 
     public static String authorizationOrNull() {

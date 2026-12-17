@@ -2,6 +2,7 @@ package com.macro.mall.ai.agent.node;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.macro.mall.ai.agent.AgentState;
+import com.macro.mall.ai.audit.ToolCallCollector;
 import com.macro.mall.ai.config.AiProperties;
 import com.macro.mall.ai.kb.FaqRetriever;
 import com.macro.mall.ai.tools.OrderQueryTool;
@@ -98,6 +99,10 @@ public class GenerateNode {
         }
         // 身份与卡片收集器走 ToolContext（T3 实测：工具执行线程与请求线程不保证一致）
         Map<String, Object> toolContext = new HashMap<>();
+        // 工具调用审计（T6）：实际执行的工具才被记录，用于「口头成功」检测
+        ToolCallCollector toolCalls = new ToolCallCollector();
+        state.setToolCalls(toolCalls);
+        toolContext.put(ToolContextHolder.KEY_TOOL_CALLS, toolCalls);
         if (state.getMemberId() != null) {
             toolContext.put(ToolContextHolder.KEY_MEMBER_ID, state.getMemberId());
         }
@@ -107,7 +112,29 @@ public class GenerateNode {
         if (state.getCardCollector() != null) {
             toolContext.put(ToolContextHolder.KEY_CARD_COLLECTOR, state.getCardCollector());
         }
-        streamModel(state, ASSISTANT_SYSTEM_PROMPT, toolContext);
+        // 跨轮上下文：最近对话注入 system prompt；指代到的商品单列约束，价格仍须工具实时取
+        String contextSuffix = buildContextSuffix(state);
+        streamModel(state, ASSISTANT_SYSTEM_PROMPT + contextSuffix, toolContext);
+    }
+
+    /**
+     * 最近对话 + 指代商品 → prompt 末尾上下文。只注入会话历史文本，不注入任何 token / memberId。
+     */
+    private String buildContextSuffix(AgentState state) {
+        StringBuilder sb = new StringBuilder();
+        if (state.getSession() != null) {
+            var lines = state.getSession().historyLines(3, 200);
+            if (!lines.isEmpty()) {
+                sb.append("\n【最近对话】（仅用于理解指代与延续话题，不能作为事实依据）\n");
+                sb.append(String.join("\n", lines)).append('\n');
+            }
+        }
+        if (state.getReferencedProductId() != null) {
+            sb.append("【当前指代】用户指代的是本会话已展示商品 productId=")
+                    .append(state.getReferencedProductId())
+                    .append("；回答必须基于工具返回的实时信息，不要编造价格或库存。\n");
+        }
+        return sb.toString();
     }
 
     private void streamModel(AgentState state, String systemPrompt, Map<String, Object> toolContext) {

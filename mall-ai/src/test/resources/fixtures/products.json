@@ -1,0 +1,75 @@
+{
+  "_note": "离线联调 fixture，字段结构对齐真实 PmsProduct / PmsPortalProductDetail。商品名取自 document/sql/mall.sql 的 pms_product，状态与券为构造的测试值，不是线上真实数据。含 4 个负例：下架 / 无货 / 未审核 / 过期券。",
+  "products": [
+    {
+      "id": 1,
+      "name": "银色星芒刺绣网纱底裤",
+      "pic": "http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/images/20180522/web.png",
+      "subTitle": "演示商品副标题",
+      "productSn": "No86577",
+      "price": 100.00,
+      "promotionPrice": null,
+      "originalPrice": 120.00,
+      "stock": 100,
+      "sale": 1000,
+      "publishStatus": 1,
+      "verifyStatus": 1,
+      "deleteStatus": 0,
+      "brandId": 49,
+      "productCategoryId": 7,
+      "serviceIds": "1,2,3",
+      "couponList": [
+        {"id": 9001, "name": "演示有效券", "amount": 10.00, "minPoint": 100.00, "endTime": "2099-12-31 00:00:00"},
+        {"id": 27, "name": "全品类通用券(已过期)", "amount": 10.00, "minPoint": 100.00, "endTime": "2023-11-30 00:00:00"}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "银色星芒刺绣网纱底裤2(已下架)",
+      "pic": "http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/images/20180522/web.png",
+      "subTitle": "负例：publishStatus=0",
+      "price": 100.00,
+      "promotionPrice": null,
+      "originalPrice": 120.00,
+      "stock": 100,
+      "sale": 10,
+      "publishStatus": 0,
+      "verifyStatus": 1,
+      "deleteStatus": 0,
+      "serviceIds": "1",
+      "couponList": []
+    },
+    {
+      "id": 3,
+      "name": "银色星芒刺绣网纱底裤3(无货)",
+      "pic": "http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/images/20180522/web.png",
+      "subTitle": "负例：stock=0",
+      "price": 100.00,
+      "promotionPrice": null,
+      "originalPrice": 120.00,
+      "stock": 0,
+      "sale": 10,
+      "publishStatus": 1,
+      "verifyStatus": 1,
+      "deleteStatus": 0,
+      "serviceIds": "1",
+      "couponList": []
+    },
+    {
+      "id": 4,
+      "name": "银色星芒刺绣网纱底裤4(未审核)",
+      "pic": "http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/images/20180522/web.png",
+      "subTitle": "负例：verifyStatus=0",
+      "price": 100.00,
+      "promotionPrice": null,
+      "originalPrice": 120.00,
+      "stock": 50,
+      "sale": 10,
+      "publishStatus": 1,
+      "verifyStatus": 0,
+      "deleteStatus": 0,
+      "serviceIds": "1",
+      "couponList": []
+    }
+  ]
+}
