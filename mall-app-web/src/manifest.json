@@ -56,7 +56,8 @@
   },
   /* 小程序特有相关 */
   "mp-weixin": {
-    "appid": "wx89f2e44c834bb7c9",
+    /* 本项目仅发布 H5，小程序 AppID 留空（按需填入自己的 appid） */
+    "appid": "",
     "setting": {
       "urlCheck": false
     },
