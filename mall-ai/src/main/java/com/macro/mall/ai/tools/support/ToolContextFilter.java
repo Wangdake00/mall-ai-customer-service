@@ -27,7 +27,8 @@ public class ToolContextFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         try {
             String authorization = request.getHeader("Authorization");
-            Long memberId = MemberAuth.getMemberIdOrNull();
+            // Filter 阶段 RequestContextHolder 尚未绑定，不能用 SaHolder 读取 token，直接解析请求头
+            Long memberId = MemberAuth.getMemberIdOrNull(authorization);
             ToolContextHolder.set(new ToolContextHolder.Context(memberId, authorization));
             filterChain.doFilter(request, response);
         } finally {

@@ -17,10 +17,14 @@ logs/
 *.log
 *.pid
 
-# 环境变量与密钥（禁止提交）#
-.env
-.env.*
-!.env.example
+# 环境变量与密钥（禁止提交）# 只忽略仓库根目录的 .env*；mall-app-web 的 .env* 仅含公开的接口地址，随前端源码提交
+/.env
+/.env.*
+!/.env.example
+# 前端 uni-app / Vite 模板环境配置（无密钥，构建必需）
+!mall-app-web/.env
+!mall-app-web/.env.development
+!mall-app-web/.env.production
 *.pem
 *.key
 application-local.yml
