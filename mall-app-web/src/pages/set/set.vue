@@ -70,9 +70,9 @@ const memberStore = useMemberStore()
 const toLogout = () => {
   uni.showModal({
     content: '确定要退出登录么',
-    success: (e) => {
+    success: async (e) => {
       if (e.confirm) {
-        memberStore.memberLogout()
+        await memberStore.memberLogout()
         uni.showToast({
           title: '已退出登录',
           icon: 'success',

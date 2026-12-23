@@ -101,9 +101,9 @@ export const http = <T>(options: HttpRequestOptions): Promise<CommonResult<T>> =
           if (data.code === 200) {
             resolve(data)
           } else if (data.code === 401) {
-            // 401错误  -> 清理用户信息，跳转到登录页
+            // 401错误  -> 清理本地用户信息，跳转到登录页
             const memberStore = useMemberStore()
-            memberStore.memberLogout()
+            memberStore.clearLogin()
             uni.navigateTo({ url: '/pages/public/login' })
             reject(res)
           } else {

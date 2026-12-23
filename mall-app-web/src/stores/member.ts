@@ -1,7 +1,7 @@
 import type { MemberInfo } from '@/types/member'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { loginAPI, getMemberInfoAPI } from '@/apis/member'
+import { loginAPI, getMemberInfoAPI, logoutAPI } from '@/apis/member'
 
 // 定义会员Store
 export const useMemberStore = defineStore(
@@ -18,44 +18,58 @@ export const useMemberStore = defineStore(
       memberInfo.value = val
     }
 
+    // 清理本地登录态（不发请求）
+    const clearLogin = () => {
+      memberInfo.value = undefined
+      uni.removeStorageSync('token')
+    }
+
     // 会员登录（核心业务逻辑，不包含 UI 交互）
-    const memberLogin = async (username: string, password: string) => {
+    const memberLogin = async (username: string, password: string, remember = true) => {
       // 1. 调用登录接口获取 token
       const loginRes = await loginAPI({ username, password })
-
-      // 2. 拼接完整 token 并存储
       const loginData = loginRes.data
       const token = `${loginData.tokenHead}${loginData.token}`
       uni.setStorageSync('token', token)
-      uni.setStorageSync('username', username)
-      uni.setStorageSync('password', password)
 
-      // 3. 获取用户信息
+      // 只记住账号，不把明文密码落盘
+      if (remember) {
+        uni.setStorageSync('saved_username', username)
+      } else {
+        uni.removeStorageSync('saved_username')
+      }
+      uni.removeStorageSync('password')
+      uni.removeStorageSync('username')
+
+      // 2. 获取用户信息
       const memberRes = await getMemberInfoAPI()
 
-      // 4. 保存用户信息到 Pinia
+      // 3. 保存用户信息到 Pinia
       setMemberInfo(memberRes.data)
     }
 
-    // 会员退出登录
-    const memberLogout = () => {
-      memberInfo.value = undefined
-      uni.removeStorageSync('token')
+    // 退出登录：先通知后端注销 token，失败也清理本地状态
+    const memberLogout = async () => {
+      try {
+        await logoutAPI()
+      } catch {
+        // 后端不可用或 token 已失效时仍允许退出
+      } finally {
+        clearLogin()
+      }
     }
 
     return {
       memberInfo,
       hasLogin,
       setMemberInfo,
+      clearLogin,
       memberLogin,
       memberLogout,
     }
   },
-  // TODO: 持久化
+  // 持久化会员信息到本地存储
   {
-    // 网页端用法
-    // persist: true,
-    // 兼容多端的用法
     persist: {
       storage: {
         setItem(key, value) {

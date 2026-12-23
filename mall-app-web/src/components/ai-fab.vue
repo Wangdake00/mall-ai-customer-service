@@ -1,6 +1,7 @@
 <template>
   <view class="ai-fab" :style="{ bottom: bottom }" hover-class="ai-fab--hover" @click="handleOpen">
-    <text class="ai-fab__badge">AI</text>
+    <view class="ai-fab__dot"></view>
+    <text class="ai-fab__icon yticon icon-dianhua-copy"></text>
     <text class="ai-fab__label">客服</text>
   </view>
 </template>
@@ -36,26 +37,35 @@ const handleOpen = () => {
   justify-content: center;
   border: 4rpx solid rgba(255, 255, 255, 0.92);
   background: linear-gradient(135deg, #fa436a 0%, #ff7b54 100%);
-  box-shadow: 0 10rpx 26rpx rgba(250, 67, 106, 0.38);
+  box-shadow: 0 10rpx 26rpx rgba(250, 67, 106, 0.32);
 
   &--hover {
     transform: scale(0.94);
     opacity: 0.92;
   }
 
-  &__badge {
-    font-size: 32rpx;
-    font-weight: 700;
-    line-height: 36rpx;
+  &__dot {
+    position: absolute;
+    top: 8rpx;
+    right: 10rpx;
+    width: 16rpx;
+    height: 16rpx;
+    border-radius: 50%;
+    background: #38c172;
+    border: 3rpx solid #fff;
+  }
+
+  &__icon {
+    font-size: 34rpx;
+    line-height: 38rpx;
     color: #fff;
-    letter-spacing: 1rpx;
   }
 
   &__label {
     margin-top: 2rpx;
     font-size: 20rpx;
     line-height: 24rpx;
-    color: rgba(255, 255, 255, 0.92);
+    color: rgba(255, 255, 255, 0.96);
   }
 }
 </style>
