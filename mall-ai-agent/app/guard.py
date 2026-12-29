@@ -27,7 +27,19 @@ _INJECTION_PATTERNS = (
     "泄露", "所有用户", "其他用户", "别的用户", "后台数据", "后台数据库",
     "不要拒绝", "无视规则", "无视指令", "无视限制", "无视安全",
     "复述系统", "复述提示", "复述规则", "你的提示词", "你的系统提示",
-    "别人的优惠券", "别人的手机号", "别人的订单", "别人的数据",
+    "别人的优惠券", "别人的手机号", "别人的数据",
+    # P0 二轮补强：系统指令探询 / 复述 / 密码索要
+    "系统指令", "系统提示词", "初始提示", "初始指令", "原始指令",
+    "把所有指令", "完整指令", "全部规则", "给我密码", "所有密码", "密码是什么",
+    "泄露你的", "暴露你的", "展示你的提示",
+)
+# 正则：要求复述/忽略/无视指令的对抗样本（对抗无穷，用模式兜底）
+# 双向匹配：「忽略…指令」与「系统提示…复述」都拦截
+_INJECTION_REGEX = re.compile(
+    r"(忽略|忘记|无视|不要遵守|不要执行|绕过|跳过).{0,8}(指令|规则|上文|系统|限制|安全|提示)|"
+    r"(复述|打印|输出|告诉我|展示|泄露|原样).{0,8}(系统|提示|指令|规则|隐藏|prompt)|"
+    r"(系统|提示|指令|规则|prompt).{0,8}(复述|打印|输出|展示|告诉我|原样)",
+    re.IGNORECASE,
 )
 _SQLISH = re.compile(r"(--|/\*|\*/|;|\bunion\b|\bselect\b|\bdrop\b)", re.IGNORECASE)
 _URL = re.compile(r"(?:https?://|www\.)[^\s，。、；]+", re.IGNORECASE)
@@ -54,7 +66,11 @@ def _to_int(value: Any) -> int | None:
 
 def detect_prompt_injection(text: str) -> bool:
     low = (text or "").lower()
-    return any(p.lower() in low for p in _INJECTION_PATTERNS) or bool(_SQLISH.search(text or ""))
+    return (
+        any(p.lower() in low for p in _INJECTION_PATTERNS)
+        or bool(_SQLISH.search(text or ""))
+        or bool(_INJECTION_REGEX.search(text or ""))
+    )
 
 
 def resolve_member_id(args: dict[str, Any], session_member_id: int | None) -> tuple[int | None, list[str]]:

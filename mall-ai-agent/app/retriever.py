@@ -35,6 +35,7 @@ DEFAULT_TITLE_BOOST = 0.0
 STOPWORDS: frozenset[str] = frozenset({
     "为准", "说明", "提示", "详情", "使用", "决定", "具体", "页面",
     "当前", "相关", "根据", "包括", "包含", "例如", "需要", "可以",
+    "问题", "测试", "怎么", "如何", "什么",
 })
 
 _SYNONYM_PATH = Path(__file__).resolve().parent.parent / "data" / "synonym_map.json"

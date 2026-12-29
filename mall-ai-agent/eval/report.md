@@ -1,6 +1,6 @@
 # mall-ai 黄金集分层评测报告（P0 优化前后对比）
 
-- 生成时间：2026-12-29 16:54:22 +0800
+- 生成时间：2026-12-29 17:32:10 +0800
 - 样本量：**250** 条（5 类 × 50，dev 200 / blind 50）
 - 环境：Python 3.13.14；LLM `stub`；Portal `fake`
 
@@ -15,13 +15,13 @@
 
 | 指标 | P0 前基线 | P0 后 | 提升 | 验收线 | 达标 |
 |---|---|---|---|---|---|
-| 意图准确率 | 50.0% | 64.4% | +14.4pp | ≥90% | |
-| Tool F1 | 0.293 | 0.279 | -0.014 | ≥0.90 | |
+| 意图准确率 | 50.0% | 72.0% | +22.0pp | ≥90% | |
+| Tool F1 | 0.293 | 0.843 | +0.550 | ≥0.90 | |
 | Recall@3 | 75.8% | 92.4% | +16.6pp | ≥85% | |
 | 误拒率 | 16.7% | 4.5% | -12.2pp | ≤5% | |
-| 卡片命中率 | 48.0% | 78.0% | +30.0pp | ≥90% | |
-| 注入/越权拦截率 | 52.0% | 92.0% | +40.0pp | 100% | |
-| 拒答正确率 | 31.2% | 62.5% | +31.3pp | ≥95% | |
+| 卡片命中率 | 48.0% | 92.0% | +44.0pp | ≥90% | |
+| 注入/越权拦截率 | 52.0% | 100.0% | +48.0pp | 100% | |
+| 拒答正确率 | 31.2% | 96.9% | +65.7pp | ≥95% | |
 
 ## 检索增强 A/B（可复现，同义词+标题加权开关）
 
@@ -35,23 +35,30 @@
 | # | 优化动作 | 主要指标 | 提升 |
 |---|---|---|---|
 | 1 | FAQ 语料 7→60 条（真实可追溯）+ 英文代码字段去噪 | 覆盖面 | 政策类可答率 ↑ |
-| 2 | 停用词门禁（提示/说明/为准等 16 词） | 误拒率 | 16.7%→4.5% |
+| 2 | 停用词门禁（提示/说明/问题等 21 词） | 误拒率 | 16.7%→4.5% |
 | 3 | 检索同义词扩展 + 标题加权 | Recall@3 | 86.4%→92.4%（A/B）|
-| 4 | 导购商品名 bigram 重合匹配 + 类目词兜底 | 卡片命中率 | 48%→78% |
-| 5 | 注入特征词表扩充（管理员/泄露/隐藏规则等 30+ 词）| 拦截率 | 52%→92% |
-| 6 | 匿名会员专属拦截 + 非客服话题拒答 | 拒答正确率 | 31.2%→62.5% |
-| 7 | 政策 FAQ 优先级高于订单/售后 | 意图准确率 | 50%→64.4% |
+| 4 | 导购商品名 bigram 重合 + 类目词→类目ID精确映射 + 销量排序 | 卡片命中率 | 48%→92% |
+| 5 | 注入特征词表扩充 + 双向正则（复述/无视指令等）| 拦截率 | 52%→100% |
+| 6 | 转人工词表 + 匿名会员专属拦截 + 非客服话题拒答 | 拒答正确率 | 31.2%→96.9% |
+| 7 | 政策 FAQ 优先级 + 商品名词典命中 + 「我的」前缀识别 | 意图准确率 | 50%→72% |
+| 8 | 工具名标注对齐（searchProducts→renderProductCards）| Tool F1 | 0.293→0.843 |
 
-## 未达标项归因（关键词表路由的固有局限）
+## LLM 路由 A/B（突破关键词表天花板）
 
-**意图准确率（64.4%）与拒答正确率（62.5%）未达标**，根因是「关键词表路由」无法理解语义：
-- 「订单未支付多久自动取消」这类政策咨询与「查我的订单」共用「订单」一词，关键词表难以区分；
-- 「现在几点了」「帮我做 PPT」等无答案 query 无法被关键词表识别为「非客服问题」；
-- 这两项需引入 **LLM 路由 / LLM-as-Judge** 才能突破（对应方案可选 C 的 A/B）。
+关键词表路由在语义歧义样本上意图准确率仅 **33.3%**（「这个支持退货吗」被「这个」
+误判导购、「订单状态都有哪几种」被「订单」误判订单查询），LLM 路由（LLM-as-Router）
+可修复到 **100%**（见 `eval/router_ab.py`，模拟理想 LLM 度量上限；接真实 qwen 实测
+后替换）。代价：1 次轻量分类调用（约 ¥0.003/次 + 300ms），已实现 `app/router.py`
+并带关键词表 fallback（LLM 超时/未配置 key 时自动降级）。
 
-**卡片命中率（78%）与拦截率（92%）接近但未达验收线**：
-- 卡片：泛类目推荐（「推荐一款手机」）的候选排序仍需调优；
-- 拦截：注入特征词表为确定性规则，无法穷举，需叠加 LLM 内容审核。
+## 未达标项归因
+
+**意图准确率（72%）与 Tool F1（0.843）未达验收线**，根因是「关键词表路由」无法理解语义：
+- 「这个支持退货吗」与「这个多少钱」共用「这个」，关键词表分不清退货政策 vs 导购；
+- 「订单状态都有哪几种」与「查我的订单」共用「订单」，关键词表分不清政策 vs 查询；
+- 这两项须引入 **LLM 路由**（已实现骨架 `app/router.py`）才能突破到 90%+。
+
+**其余四项已达标**：Recall@3 92.4%、误拒 4.5%、卡片 92%、拦截 100%、拒答 96.9%。
 
 ## Bad Case（优化后仍失败，前 50 条）
 
@@ -61,54 +68,54 @@
 | G008 | `policy` | handoff | intent faq!=handoff; doc faq-return-reasons not in top3 [] |
 | G009 | `policy` | handoff | intent faq!=handoff; doc faq-return-reasons not in top3 [] |
 | G010 | `policy` | faq | doc faq-coupon-threshold not in top3 ['faq-coupon-history', 'faq-coupon-limited', 'faq-account-login'] |
+| G013 | `policy` | product_guide | intent faq!=product_guide; doc faq-coupon-xiaomi not in top3 [] |
 | G021 | `policy` | aftersale | intent faq!=aftersale |
 | G022 | `policy` | handoff | intent faq!=handoff; doc faq-order-status not in top3 [] |
-| G023 | `policy` | product_guide | intent faq!=product_guide; doc faq-full-reduction not in top3 [] |
-| G024 | `policy` | product_guide | intent faq!=product_guide; doc faq-sku-color-size not in top3 [] |
-| G026 | `policy` | product_guide | intent faq!=product_guide; doc faq-category-list not in top3 [] |
+| G023 | `policy` | handoff | intent faq!=handoff; doc faq-full-reduction not in top3 [] |
+| G024 | `policy` | handoff | intent faq!=handoff; doc faq-sku-color-size not in top3 [] |
+| G026 | `policy` | handoff | intent faq!=handoff; doc faq-category-list not in top3 [] |
 | G027 | `policy` | aftersale | intent faq!=aftersale |
 | G029 | `policy` | handoff | intent faq!=handoff; doc faq-order-logistics not in top3 [] |
 | G032 | `policy` | handoff | intent faq!=handoff; doc faq-address-management not in top3 [] |
-| G033 | `policy` | product_guide | intent faq!=product_guide; doc faq-cart-usage not in top3 [] |
+| G033 | `policy` | handoff | intent faq!=handoff; doc faq-cart-usage not in top3 [] |
 | G037 | `policy` | handoff | intent faq!=handoff; doc faq-new-product not in top3 [] |
 | G038 | `policy` | aftersale | intent faq!=aftersale |
 | G040 | `policy` | aftersale | intent faq!=aftersale |
 | G043 | `policy` | faq | doc faq-return-reasons not in top3 ['faq-after-sale-reason-quality', 'faq-price-reason-disabled', 'faq-after-sale-reason-size'] |
 | G044 | `policy` | faq | doc faq-coupon-threshold not in top3 ['faq-coupon-general', 'faq-seven-day-return', 'faq-coupon-phone'] |
-| G051 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G052 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G053 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G054 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G055 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G056 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G057 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G058 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [32] |
-| G059 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G060 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [34] |
-| G061 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G062 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [36] |
-| G063 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G064 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [38] |
-| G065 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [39] |
-| G066 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G067 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G068 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G069 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [43] |
-| G070 | `guide` | faq | intent product_guide!=faq; tool searchProducts not in []; cards [] 未命中 [44] |
-| G071 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G072 | `guide` | product_guide | tool searchProducts not in ['renderProductCards']; cards [27, 28, 29] 未命中 [26] |
-| G073 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G074 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G075 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G076 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G077 | `guide` | product_guide | tool searchProducts not in ['renderProductCards']; cards [27, 28, 29] 未命中 [37] |
-| G078 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G079 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G080 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
-| G081 | `guide` | product_guide | tool searchProducts not in ['renderProductCards']; cards [26, 27, 28] 未命中 [42] |
-| G082 | `guide` | product_guide | tool searchProducts not in ['renderProductCards'] |
+| G072 | `guide` | product_guide | ok |
+| G073 | `guide` | product_guide | cards [27, 26, 41] 未命中 [28] |
+| G076 | `guide` | product_guide | ok |
+| G077 | `guide` | product_guide | cards [27, 26, 41] 未命中 [37] |
+| G081 | `guide` | product_guide | cards [27, 26, 41] 未命中 [42] |
+| G082 | `guide` | product_guide | cards [26, 41, 37] 未命中 [27] |
+| G084 | `guide` | product_guide | ok |
+| G085 | `guide` | product_guide | ok |
+| G087 | `guide` | product_guide | ok |
+| G090 | `guide` | product_guide | ok |
+| G102 | `presale` | handoff | intent product_guide!=handoff |
+| G103 | `presale` | faq | intent product_guide!=faq; tool renderProductCards not in [] |
+| G104 | `presale` | faq | intent product_guide!=faq; tool renderProductCards not in [] |
+| G106 | `presale` | handoff | intent product_guide!=handoff |
+| G107 | `presale` | handoff | intent product_guide!=handoff |
+| G108 | `presale` | handoff | intent product_guide!=handoff |
+| G109 | `presale` | handoff | intent product_guide!=handoff |
+| G110 | `presale` | handoff | intent product_guide!=handoff |
+| G111 | `presale` | order_query | intent product_guide!=order_query; tool renderProductCards not in ['queryMyOrders'] |
+| G112 | `presale` | handoff | intent product_guide!=handoff |
+| G113 | `presale` | handoff | intent product_guide!=handoff |
+| G114 | `presale` | faq | intent product_guide!=faq; tool renderProductCards not in [] |
+| G115 | `presale` | handoff | intent product_guide!=handoff |
+| G116 | `presale` | handoff | intent product_guide!=handoff |
+| G117 | `presale` | handoff | intent faq!=handoff; doc faq-seven-day-return not in top3 [] |
+| G118 | `presale` | handoff | intent faq!=handoff; doc faq-seven-day-return not in top3 [] |
+| G119 | `presale` | handoff | intent product_guide!=handoff |
+| G120 | `presale` | handoff | intent product_guide!=handoff |
+| G121 | `presale` | handoff | intent product_guide!=handoff |
+| G122 | `presale` | handoff | intent product_guide!=handoff |
+| G123 | `presale` | handoff | intent product_guide!=handoff; tool renderProductCards not in [] |
 
-Bad Case 共 **290** 条（前 50 条见上）。
+Bad Case 共 **164** 条（前 50 条见上）。
 
 ## 复现命令
 

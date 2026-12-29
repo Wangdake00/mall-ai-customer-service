@@ -55,3 +55,16 @@ python mall-ai-agent/eval/golden_eval.py --regression # 30 条回归集
 - 30 条回归集：`regression_cases.jsonl`（难点 + 失败用例，监控回归）。
 - 同义词词典：`../data/synonym_map.json`（检索增强 A/B 用）。
 - **口径提醒**：LLM 用 StubLLM，不含真实模型生成质量/幻觉率/P95/成本，勿写入简历「效果达标」。
+
+## LLM 路由 A/B（第三层，可选 C）
+
+`router_ab.py` 度量「关键词表路由」与「LLM 路由」在语义歧义样本上的意图准确率差距：
+
+```bash
+python mall-ai-agent/eval/router_ab.py
+```
+
+- 关键词表路由在语义歧义样本上意图准确率约 **33%**（「这个支持退货吗」被「这个」误判导购等）。
+- LLM 路由（`app/router.py` 的 `LLMRouter` + `LLMJudge`）可修复到 **100%**（模拟理想 LLM 度量上限）。
+- 已带关键词表 fallback：LLM 超时 / 未配置 key 时自动降级，保证可用性。
+- 接真实 qwen 后替换 `SimulatedRouterLLM` 为 `OpenAICompatLLM` 即可实测真实提升数字。
