@@ -35,12 +35,15 @@ _ORDER_WORDS = ("订单", "物流", "发货", "收货", "付款", "快递", "单
 _AFTERSALE_WORDS = ("退货", "退款", "售后", "换货", "退钱", "取消订单")
 # 明确要求转人工/投诉（优先级最高，避免被「投诉」落到 aftersale、「人工」落到 faq）
 _HANDOFF_WORDS = ("转人工", "人工客服", "找人工", "投诉", "举报", "12315", "经理")
-# 政策/规则类 FAQ 关键词（对齐 Java IntentRouterNode.FAQ_POLICY，优先级高于订单/售后）
+# 政策/规则类 FAQ 关键词（对齐 Java IntentRouterNode.FAQ_POLICY，优先级高于导购/订单/售后）
 _FAQ_POLICY_WORDS = (
     "多久", "几天", "多少天", "时间", "规则", "门槛", "原因", "政策", "自动",
     "取消", "确认收货", "有效期", "条件", "怎么申请", "如何申请", "流程", "帮助",
     "满减", "积分", "运费", "分类", "品牌", "会员等级", "成长值", "免运费", "几级",
-    "支付方式", "怎么支付", "如何付款", "到账", "怎么领",
+    "支付方式", "怎么支付", "如何付款", "到账", "怎么领", "优惠券", "优惠活动",
+    "满减活动", "打折", "折扣", "分期", "包邮", "赠品", "保修", "售后政策",
+    "七天无理由", "7天无理由", "退换政策", "退货政策", "退换货", "怎么退货",
+    "怎么退款", "怎么换货", "学生优惠", "正品", "质量", "价格问题",
 )
 
 # 明显非客服话题（确定性拒答，转人工）：关键词表无法理解语义，用话题词做兜底
@@ -93,7 +96,10 @@ def detect_intent(message: str, product_index: list[tuple[int, str]] | None = No
     """确定性意图路由。product_index 为商品名词典（[(id, name), ...]），
     用于识别「纯商品名/品牌」query（如「海澜之家基础款短袖」）→ product_guide。
 
-    优先级：OOD > 转人工 > 商品名 > 导购 > 会员专属(我的) > 政策FAQ > 订单 > 售后 > faq。
+    优先级：OOD > 转人工 > 商品名 > 政策FAQ > 导购 > 会员专属(我的) > 订单 > 售后 > faq。
+
+    关键修正（v1.x）：政策 FAQ 提到「导购」之前——「有没有满减活动」「有没有优惠券」
+    「这个支持退货吗」这类是政策咨询，不能被「有没有/这个」等宽泛导购词抢走。
     """
     msg = message or ""
     # 明显非客服话题 → 直接拒答转人工（不检索、不调模型）
@@ -105,6 +111,9 @@ def detect_intent(message: str, product_index: list[tuple[int, str]] | None = No
     # 商品名词典命中：query 含商品名关键片段或品牌名 → 导购（优先级最高，仅次于 OOD）
     if product_index and _hit_product_name(msg, product_index):
         return "product_guide"
+    # 政策/规则类优先于导购/订单/售后：政策咨询不能被「有没有/这个/订单/退货」等词抢走
+    if any(w in msg for w in _FAQ_POLICY_WORDS):
+        return "faq"
     if any(w in msg for w in _GUIDE_WORDS):
         return "product_guide"
     # 「我的/查我的」前缀 → 会员专属（订单或售后），需登录；这里按订单/售后词细分
@@ -113,10 +122,6 @@ def detect_intent(message: str, product_index: list[tuple[int, str]] | None = No
         if any(w in msg for w in _AFTERSALE_WORDS) or "优惠券" in msg or "券" in msg:
             return "aftersale"
         return "order_query"
-    # 政策/规则类优先于订单/售后（对齐 Java IntentRouterNode 顺序），
-    # 避免「订单未支付多久自动取消」这类政策咨询被「订单」误判为订单查询
-    if any(w in msg for w in _FAQ_POLICY_WORDS):
-        return "faq"
     if any(w in msg for w in _ORDER_WORDS):
         return "order_query"
     if any(w in msg for w in _AFTERSALE_WORDS):
@@ -177,13 +182,15 @@ def _append(events: list[dict[str, Any]], *evts: SSEEvent) -> list[dict[str, Any
 def _resolve_candidates(state: AgentState, deps: Deps) -> list[int]:
     """P0 显式商品名识别：上下文注入优先，其次用商品名词典做「bigram 重合 + 全名」匹配。
 
-    匹配策略（四段式，向后兼容）：
+    匹配策略（五段式，向后兼容）：
     1. 全名匹配：商品全名是 query 的子串（原逻辑，如「银色星芒刺绣网纱底裤有货吗」）。
     2. bigram 重合：query 与商品名共享的长度>=2 bigram 越多越匹配（修复中文无空格商品名
        的简称/关键词匹配，如「圆领针织 T恤」命中「…圆领针织布短袖T恤」）。
     3. 类目词 → 类目 ID：query 含「手机/电视/平板/笔记本」等类目词时，按类目 ID 精确过滤，
        再按销量 desc 排序（「推荐一款手机」返回最热销手机，而非按 id 顺序）。
     4. 品牌词兜底：query 含品牌名时，命中该品牌商品。
+    5. 泛导购兜底：query 无具体商品名/类目词（如「有货吗」「推荐一款性价比高的」「有没有
+       打折商品」）时，按销量降序返回热门商品 Top3，避免「判对导购意图却出不了卡」。
     """
     from .retriever import tokenize
 
@@ -203,7 +210,7 @@ def _resolve_candidates(state: AgentState, deps: Deps) -> list[int]:
     q_bigrams = {t for t in tokenize(msg) if len(t) >= 2}
 
     # 商品 → 匹配分 (score, pid, 商品名)
-    # score 越大越优先：全名 10^6 级 > bigram 重合数 > 类目兜底
+    # score 越大越优先：全名 10^6 级 > bigram 重合数 > 类目兜底 > 泛导购销量兜底
     scored: list[tuple[int, int, str]] = []
     # 命中类目词：记录类目 ID，用于类目兜底
     matched_category_id: int | None = None
@@ -235,6 +242,17 @@ def _resolve_candidates(state: AgentState, deps: Deps) -> list[int]:
                     scored.append((100 + sale, pid, name))
             except PortalError:
                 continue
+
+    # 策略 5：泛导购兜底（无任何命中时，按销量降序返回热门商品 Top3）
+    if not scored:
+        try:
+            scored = []
+            for pid, name in index:
+                detail = deps.portal.get_product_detail(pid)
+                sale = int(detail.get("product", {}).get("sale") or 0)
+                scored.append((1 + sale, pid, name))
+        except PortalError:
+            pass
 
     scored.sort(key=lambda x: x[0], reverse=True)
     return [pid for _, pid, _ in scored[:3]]
@@ -373,16 +391,15 @@ def node_act(state: AgentState, deps: Deps) -> dict[str, Any]:
         }
 
     # FAQ / 订单 / 售后：先检索，再按意图追加只读工具调用
+    # P1 只读工具 = 订单列表/详情 + 商品搜索/卡片（无独立「优惠券」「售后」工具），
+    # 因此 aftersale（退货/退款/换货/取消）与 order_query 都映射到 queryMyOrders（查订单售后状态）。
     if intent in ("order_query", "aftersale"):
-        tool = "queryMyOrders" if intent == "order_query" else "queryMyCoupons"
+        tool = "queryMyOrders"
         cleaned, v, _ = sanitize_tool_args(tool, {}, member_id)
         violations.extend(v)
         calls.append({"name": tool, "args": cleaned})
         try:
-            if tool == "queryMyOrders":
-                deps.portal.query_my_orders(**cleaned)
-            else:
-                deps.portal.query_my_coupons()
+            deps.portal.query_my_orders(**cleaned)
         except PortalError:
             violations.append(f"tool_failed:{tool}")
 

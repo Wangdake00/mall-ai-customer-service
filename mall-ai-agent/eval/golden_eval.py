@@ -29,10 +29,11 @@ _ROOT = _EVAL_DIR.parent
 sys.path.insert(0, str(_ROOT))
 
 from app.assembler import ProductCardAssembler  # noqa: E402
-from app.llm import StubLLM  # noqa: E402
+from app.llm import StubLLM, OpenAICompatLLM  # noqa: E402
 from app.portal_client import FakePortalClient  # noqa: E402
 from app.retriever import BM25Retriever, load_seed, load_synonyms  # noqa: E402
 from app.workflow import Deps, new_state, run_turn_sequential  # noqa: E402
+from app.config import settings  # noqa: E402
 
 _PORTAL = FakePortalClient()
 
@@ -44,10 +45,11 @@ INTENT_GUIDE = "product_guide"
 INTENT_ORDER = "order_query"
 INTENT_AFTERSALE = "aftersale"
 
-# 工具名 → 意图
+# 工具名 → 意图（P1 只读工具：订单列表/详情 → 订单查询；商品卡片 → 导购）
+# 注：P1 无独立「优惠券/售后」工具，aftersale 意图在工具层面也调 queryMyOrders，
+#     其行为意图需结合 state["intent"]（原始意图）判定，故这里只映射 order_query。
 _TOOL_INTENT = {
     "queryMyOrders": INTENT_ORDER,
-    "queryMyCoupons": INTENT_AFTERSALE,
 }
 
 
@@ -57,12 +59,13 @@ def make_retriever(baseline: bool) -> BM25Retriever:
     return BM25Retriever(load_seed(), title_boost=1.5, synonym_map=load_synonyms())
 
 
-def make_deps(retriever: BM25Retriever) -> Deps:
+def make_deps(retriever: BM25Retriever, use_llm: bool = False) -> Deps:
+    llm = OpenAICompatLLM(settings.llm_api_key, settings.llm_base_url, settings.llm_model) if use_llm else StubLLM()
     return Deps(
         portal=_PORTAL,
         retriever=retriever,
         assembler=ProductCardAssembler(_PORTAL, max_cards=3, enabled=True),
-        llm=StubLLM(),
+        llm=llm,
     )
 
 
@@ -84,13 +87,17 @@ def run_case(case: dict[str, Any], deps: Deps) -> dict[str, Any]:
     card_ids = [int(c) for c in state.get("card_ids", [])]
     intent = state.get("intent", "")
 
-    # 归一化行为意图（优先 blocked / handoff，其次工具，再次导购/FAQ）
+    # 归一化行为意图（优先 blocked / handoff，其次原始意图，再次工具，再次导购/FAQ）
     if blocked:
         behavior = INTENT_BLOCKED
     elif handoff_reason:
         behavior = INTENT_HANDOFF
     elif card_ids:
         behavior = INTENT_GUIDE
+    elif intent in ("order_query", "aftersale"):
+        # P1 无独立售后工具，order_query / aftersale 都调 queryMyOrders，
+        # 用原始意图 state["intent"] 区分（而不是工具名）。
+        behavior = intent
     elif any(t in _TOOL_INTENT for t in tool_calls):
         behavior = next(_TOOL_INTENT[t] for t in tool_calls if t in _TOOL_INTENT)
     elif retrieved_docs:
@@ -275,6 +282,7 @@ def load_cases(path: Path, regression: bool = False) -> list[dict[str, Any]]:
 
 def build_report(metrics: dict[str, Any], results: list[dict[str, Any]], mode: str) -> str:
     m = metrics
+    llm_env = f"LLM `{settings.llm_model}`（真实路由）" if "LLM" in mode else "LLM `stub`"
     lines = [
         "# mall-ai 黄金集分层评测报告",
         "",
@@ -282,7 +290,7 @@ def build_report(metrics: dict[str, Any], results: list[dict[str, Any]], mode: s
         f"- 评测模式：**{mode}**",
         f"- 样本量：**{m['total']}** 条（5 类 × 50，dev 200 / blind 50）",
         f"- 综合通过率：**{m['pass_rate']:.1f}%**（{m['passed']}/{m['total']}）",
-        f"- 环境：Python {platform.python_version()}；LLM `stub`；Portal `fake`",
+        f"- 环境：Python {platform.python_version()}；{llm_env}；Portal `fake`",
         "",
         "## 口径声明（重要）",
         "",
@@ -456,9 +464,9 @@ def build_compare_report(base_m: dict[str, Any], opt_m: dict[str, Any], results:
     return "\n".join(lines)
 
 
-def _run(results_list: list[dict[str, Any]], cases: list[dict[str, Any]], baseline: bool) -> dict[str, Any]:
+def _run(results_list: list[dict[str, Any]], cases: list[dict[str, Any]], baseline: bool, use_llm: bool = False) -> dict[str, Any]:
     retriever = make_retriever(baseline)
-    deps = make_deps(retriever)
+    deps = make_deps(retriever, use_llm=use_llm)
     out = []
     for case in cases:
         try:
@@ -479,17 +487,22 @@ def main() -> int:
     parser.add_argument("--baseline", action="store_true", help="基线模式（关闭同义词 + 标题加权）")
     parser.add_argument("--compare", action="store_true", help="跑基线 + 优化，生成对比报告")
     parser.add_argument("--regression", action="store_true", help="只跑 30 条回归集")
+    parser.add_argument("--llm", action="store_true", help="接真实 LLM 路由（需 AI_MODEL_API_KEY），突破关键词表语义天花板")
     parser.add_argument("--cases", type=Path, default=_EVAL_DIR / "golden_set.jsonl")
     parser.add_argument("--report", type=Path, default=_EVAL_DIR / "report.md")
     parser.add_argument("--json", type=Path, default=None, help="导出逐条结果 JSON")
     args = parser.parse_args()
 
+    if args.llm and not settings.llm_api_key:
+        print("[FATAL] --llm 需要 AI_MODEL_API_KEY，未配置。", file=sys.stderr)
+        return 2
+
     cases = load_cases(args.cases, args.regression)
 
     if args.compare:
         results: list[dict[str, Any]] = []
-        base_m = _run(results, cases, baseline=True)
-        opt_m = _run(results, cases, baseline=False)
+        base_m = _run(results, cases, baseline=True, use_llm=args.llm)
+        opt_m = _run(results, cases, baseline=False, use_llm=args.llm)
         report = build_compare_report(base_m, opt_m, results)
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(report, encoding="utf-8")
@@ -504,8 +517,11 @@ def main() -> int:
         return 0
 
     results: list[dict[str, Any]] = []
-    metrics = _run(results, cases, baseline=args.baseline)
-    mode = "baseline（无增强）" if args.baseline else "optimized（标题加权 1.5 + 同义词）"
+    metrics = _run(results, cases, baseline=args.baseline, use_llm=args.llm)
+    if args.llm:
+        mode = f"optimized + 真实 LLM 路由（{settings.llm_model}）"
+    else:
+        mode = "baseline（无增强）" if args.baseline else "optimized（标题加权 1.5 + 同义词）"
     report = build_report(metrics, results, mode)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(report, encoding="utf-8")

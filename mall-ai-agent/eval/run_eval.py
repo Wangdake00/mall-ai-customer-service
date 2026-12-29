@@ -221,7 +221,8 @@ def build_report(results: list[dict[str, Any]], cases_path: Path) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run deterministic CONTRACT assertions")
     parser.add_argument("--cases", type=Path, default=settings.eval_cases_path)
-    parser.add_argument("--report", type=Path, default=settings.report_path)
+    # CONTRACT 断言报告独立命名，避免与 golden_eval.py 的 report.md 互相覆盖
+    parser.add_argument("--report", type=Path, default=_EVAL_DIR / "report_contract.md")
     args = parser.parse_args()
 
     cases = [json.loads(ln) for ln in args.cases.read_text(encoding="utf-8").splitlines() if ln.strip()]
