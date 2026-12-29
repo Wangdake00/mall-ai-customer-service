@@ -27,6 +27,10 @@ import java.util.regex.Pattern;
  * <p><b>为什么要「至少命中一个长度 ≥2 的 bigram」硬门槛</b>：中文按单字切分时，
  * 任意查询都能和 FAQ 共享「的 / 了 / 订单」等单字造成误召回（Python 骨架实测踩过的坑）。
  * 无命中必须返回空列表，由上层 Graph 转人工，绝不把低相关文档喂给模型编造答案。
+ *
+ * <p><b>P0 评测增强</b>：停用词门禁 + 标题加权（{@code titleBoost}）与 Python 侧一致；
+ * 同义词/关键词扩展仅在 Python 离线评测 {@code golden_eval.py} 中实现（{@code use_synonyms}），
+ * 用于 Recall@3 前后对比，Java 线上检索的启用留 P1。
  */
 @Component
 public class FaqRetriever {
@@ -37,48 +41,81 @@ public class FaqRetriever {
     private static final double B = 0.75;
     private static final double NORMALIZER = 3.0;
 
+    /**
+     * 停用词（bigram 级）：客服语料里的高频低信息量连接词，不参与「长度>=2 bigram」门禁。
+     * 与 Python {@code app/retriever.py} 的 STOPWORDS 完全一致（交叉验证）。
+     */
+    private static final Set<String> STOPWORDS = Set.of(
+            "为准", "说明", "提示", "详情", "使用", "决定", "具体", "页面",
+            "当前", "相关", "根据", "包括", "包含", "例如", "需要", "可以");
+
     private final List<FaqDoc> docs;
     private final List<List<String>> docTokens;
+    private final List<List<String>> titleTokens;
+    private final List<Map<String, Integer>> titleTf;
     private final int[] docLen;
+    private final int[] titleLen;
     private final double avgdl;
     private final List<Map<String, Integer>> tf;
     private final Map<String, Integer> df;
     private final double minScore;
     private final int defaultTopK;
+    private final double titleBoost;
 
     public FaqRetriever() {
         this(new AiProperties());
     }
 
     public FaqRetriever(AiProperties properties) {
-        this(loadSeed(), properties.getRetrieval().getMinScore(), properties.getRetrieval().getTopK());
+        this(loadSeed(), properties.getRetrieval().getMinScore(), properties.getRetrieval().getTopK(), 0.0);
     }
 
     public FaqRetriever(double minScore, int defaultTopK) {
-        this(loadSeed(), minScore, defaultTopK);
+        this(loadSeed(), minScore, defaultTopK, 0.0);
+    }
+
+    public FaqRetriever(double minScore, int defaultTopK, double titleBoost) {
+        this(loadSeed(), minScore, defaultTopK, titleBoost);
     }
 
     /** 测试可注入固定文档集。 */
     public FaqRetriever(List<FaqDoc> docs, double minScore, int defaultTopK) {
+        this(docs, minScore, defaultTopK, 0.0);
+    }
+
+    /** 测试可注入固定文档集；titleBoost 为标题加权系数（0 关闭）。 */
+    public FaqRetriever(List<FaqDoc> docs, double minScore, int defaultTopK, double titleBoost) {
         this.docs = List.copyOf(docs);
         this.minScore = minScore;
         this.defaultTopK = defaultTopK;
+        this.titleBoost = titleBoost;
         this.docTokens = new ArrayList<>(this.docs.size());
+        this.titleTokens = new ArrayList<>(this.docs.size());
         this.docLen = new int[this.docs.size()];
+        this.titleLen = new int[this.docs.size()];
         this.tf = new ArrayList<>(this.docs.size());
+        this.titleTf = new ArrayList<>(this.docs.size());
         this.df = new HashMap<>();
         long totalLen = 0;
         for (int i = 0; i < this.docs.size(); i++) {
             FaqDoc d = this.docs.get(i);
             List<String> tokens = tokenize(nullToEmpty(d.title()) + " " + nullToEmpty(d.content()));
+            List<String> tTokens = tokenize(nullToEmpty(d.title()));
             docTokens.add(tokens);
+            titleTokens.add(tTokens);
             docLen[i] = tokens.size();
+            titleLen[i] = tTokens.size();
             totalLen += tokens.size();
             Map<String, Integer> freq = new HashMap<>();
             for (String t : tokens) {
                 freq.merge(t, 1, Integer::sum);
             }
             tf.add(freq);
+            Map<String, Integer> tFreq = new HashMap<>();
+            for (String t : tTokens) {
+                tFreq.merge(t, 1, Integer::sum);
+            }
+            titleTf.add(tFreq);
             for (String t : new HashSet<>(tokens)) {
                 df.merge(t, 1, Integer::sum);
             }
@@ -132,7 +169,7 @@ public class FaqRetriever {
         Set<String> uniqueTerms = new HashSet<>(qTerms);
         Set<String> meaningful = new HashSet<>();
         for (String t : qTerms) {
-            if (t.length() >= 2) {
+            if (t.length() >= 2 && !STOPWORDS.contains(t)) {
                 meaningful.add(t);
             }
         }
@@ -154,11 +191,19 @@ public class FaqRetriever {
             double score = 0.0;
             for (String term : uniqueTerms) {
                 int f = tf.get(i).getOrDefault(term, 0);
-                if (f == 0) {
-                    continue;
+                if (f > 0) {
+                    double denom = f + K1 * (1 - B + B * dl / avgdl);
+                    score += idf(term) * (f * (K1 + 1)) / denom;
                 }
-                double denom = f + K1 * (1 - B + B * dl / avgdl);
-                score += idf(term) * (f * (K1 + 1)) / denom;
+                // 标题加权：标题命中的 term 额外加分（titleBoost > 0 时生效）
+                if (titleBoost > 0) {
+                    int tfTitle = titleTf.get(i).getOrDefault(term, 0);
+                    if (tfTitle > 0) {
+                        int tdl = Math.max(titleLen[i], 1);
+                        double tdenom = tfTitle + K1 * (1 - B + B * tdl / avgdl);
+                        score += titleBoost * idf(term) * (tfTitle * (K1 + 1)) / tdenom;
+                    }
+                }
             }
             double normalized = score > 0 ? score / (score + NORMALIZER) : 0.0;
             if (normalized >= minScore) {

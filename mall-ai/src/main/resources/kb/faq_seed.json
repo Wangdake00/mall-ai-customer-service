@@ -23,14 +23,14 @@
   {
     "doc_id": "faq-coupon-threshold",
     "title": "优惠券使用门槛",
-    "content": "示例券包含全品类通用券（满 100 减 10）、手机分类专用券（满 1000 减 100）等，使用门槛由 min_point 字段决定，0 表示无门槛。注意本地 SQL 中样例券有效期为 2023 年，属于历史演示数据；实际可用券以商品详情页实时返回的 couponList 为准。",
-    "source": "document/sql/mall.sql :: sms_coupon (id 27, 28)",
+    "content": "示例券包含全品类通用券（满 100 减 10）、手机分类专用券（满 1000 减 100）、苹果手机专用券（满 4000 减 600）、小米手机专用券（满 2000 减 200）等，使用门槛由券的最低消费金额决定，0 表示无门槛。样例券有效期为历史演示数据，实际可用券以商品详情页实时返回的 couponList 为准。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 27,28,29,30)",
     "verified": true
   },
   {
     "doc_id": "faq-help-center-empty",
     "title": "帮助中心知识来源说明",
-    "content": "cms_help 与 cms_help_category 表在原始 SQL 中只有建表语句、没有记录。因此政策类问答当前使用本种子语料，正式上线前必须由运营确认并替换为审核发布的政策文档。",
+    "content": "帮助中心表在原始数据库脚本中只有建表语句、没有记录。因此政策类问答当前使用种子语料，正式上线前必须由运营确认并替换为审核发布的政策文档。",
     "source": "document/sql/mall.sql :: cms_help (0 rows)",
     "verified": true
   },
@@ -38,14 +38,385 @@
     "doc_id": "faq-human-handoff",
     "title": "转人工客服",
     "content": "当问题超出知识范围、涉及写操作（退货申请、取消订单）、投诉纠纷或连续两次未解决时，客服会携带上下文摘要、引用文档与已展示的商品卡片转接人工，无需重复描述。",
-    "source": "docs/ai-customer-service-proposal.md 第 5.5 节（设计约定，待实现）",
+    "source": "docs/ai-customer-service-proposal.md 第 5.5 节（设计约定）",
     "verified": false
   },
   {
     "doc_id": "faq-price-policy",
     "title": "价格与库存口径",
     "content": "商品价格、促销价、库存与可用优惠券一律以商品详情页实时数据为准，客服不承诺具体库存数字与到货时效，不使用绝对化价格表述。",
-    "source": "docs/ai-customer-service-proposal.md 第 6.7 节（设计约定，待实现）",
+    "source": "docs/ai-customer-service-proposal.md 第 6.7 节（设计约定）",
     "verified": false
+  },
+  {
+    "doc_id": "faq-member-level-gold",
+    "title": "黄金会员门槛",
+    "content": "黄金会员需要成长值达到 1000，免运费门槛 199 元，享受 5 折积分权益。会员等级由成长值决定，成长值越高等级越高。",
+    "source": "document/sql/mall.sql :: ums_member_level (id 1)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-member-level-platinum",
+    "title": "白金会员门槛",
+    "content": "白金会员需要成长值达到 5000，免运费门槛 99 元，享受 10 折积分权益。会员等级由成长值决定。",
+    "source": "document/sql/mall.sql :: ums_member_level (id 2)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-member-level-diamond",
+    "title": "钻石会员门槛",
+    "content": "钻石会员需要成长值达到 15000，免运费门槛 69 元，享受 15 折积分权益。会员等级由成长值决定。",
+    "source": "document/sql/mall.sql :: ums_member_level (id 3)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-member-level-normal",
+    "title": "普通会员门槛",
+    "content": "普通会员是默认等级，成长值门槛为 1，免运费门槛 199 元。会员等级由成长值决定，消费和签到可获得成长值。",
+    "source": "document/sql/mall.sql :: ums_member_level (id 4)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-integration-rule",
+    "title": "积分抵扣规则",
+    "content": "每消费 100 元可获得 50 积分，积分使用比例为 100%（即 100 积分抵 1 元）。积分可在下单时抵扣部分金额。",
+    "source": "document/sql/mall.sql :: ums_integration_consume_setting (1, 100, 50, 100, 1)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-return-apply-status",
+    "title": "退货申请处理状态",
+    "content": "退货申请状态包括待处理、已处理、已收货、无法退货等。提交退货申请后需等待商家审核，审核通过后按指引寄回商品。",
+    "source": "document/sql/mall.sql :: oms_order_return_apply",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-order-status",
+    "title": "订单状态说明",
+    "content": "订单状态包括：0 待付款、1 待发货、2 已发货、3 已完成、4 已关闭。查询订单时可指定状态筛选，默认查询全部状态。",
+    "source": "document/sql/mall.sql :: oms_order + 设计 5.3",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-full-reduction",
+    "title": "商品满减规则",
+    "content": "部分商品支持满减：例如满 100 减 20、满 200 减 50、满 300 减 100。满减规则以商品详情页展示为准，可与优惠券叠加使用的规则以页面提示为准。",
+    "source": "document/sql/mall.sql :: pms_product_full_reduction (product_id 7)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-sku-color-size",
+    "title": "商品规格选择",
+    "content": "商品规格包括颜色、容量、尺寸、风格等（SKU），不同规格价格可能不同。下单前请在详情页选择具体规格，价格以选中规格为准。",
+    "source": "document/sql/mall.sql :: pms_sku_stock",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-brand-list",
+    "title": "平台品牌",
+    "content": "平台合作品牌包括万和、三星、华为、格力、方太、小米、OPPO、七匹狼、海澜之家、苹果、NIKE 等。商品按品牌与类目分类。",
+    "source": "document/sql/mall.sql :: pms_brand",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-category-list",
+    "title": "商品类目",
+    "content": "平台商品分为服装、手机数码、家用电器、家具家装、汽车用品等一级类目，下分外套、T恤、手机通讯、电视、冰箱等二级类目。",
+    "source": "document/sql/mall.sql :: pms_product_category",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-after-sale-time",
+    "title": "售后申请时效",
+    "content": "订单完成后 7 天内可申请售后，自动完成交易 7 天后不能再申请售后。售后申请需选择退货原因并填写说明。",
+    "source": "document/sql/mall.sql :: oms_order_setting + oms_order_return_reason",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-history",
+    "title": "历史优惠券查询",
+    "content": "可查询当前会员的历史优惠券（已领取的券）。优惠券有有效期，过期券不能使用，使用时需满足满减门槛。",
+    "source": "document/sql/mall.sql :: sms_coupon_history + 设计 5.3 queryMyCoupons",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-order-logistics",
+    "title": "物流查询",
+    "content": "订单发货后可查询物流信息，发货前订单处于待发货状态。物流信息以快递单号为准，可在订单详情查看。",
+    "source": "document/sql/mall.sql :: oms_order (物流相关字段) + 设计 5.3",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-payment-method",
+    "title": "支付方式",
+    "content": "支持在线支付，下单后需在 120 分钟内完成支付，否则订单自动关闭。具体支付方式以收银台展示为准。",
+    "source": "document/sql/mall.sql :: oms_order_setting + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-shipping-fee",
+    "title": "运费说明",
+    "content": "不同会员等级有不同的免运费门槛：普通/黄金会员满 199 元免运费，白金会员满 99 元免运费，钻石会员满 69 元免运费。未达门槛需支付运费。",
+    "source": "document/sql/mall.sql :: ums_member_level",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-address-management",
+    "title": "收货地址管理",
+    "content": "会员可维护多个收货地址，下单时选择默认地址或指定地址。地址需包含收货人、电话与详细地址。",
+    "source": "document/sql/mall.sql :: ums_member_receive_address + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-cart-usage",
+    "title": "购物车使用",
+    "content": "可将商品加入购物车，购物车中的商品可批量结算。购物车商品价格以下单时实时价格为准。",
+    "source": "document/sql/mall.sql :: oms_cart_item + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-account-login",
+    "title": "账号登录",
+    "content": "会员可通过账号密码登录，登录后可查询订单、领取优惠券、管理收货地址等会员专属功能。",
+    "source": "document/sql/mall.sql :: ums_member + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-account-register",
+    "title": "账号注册",
+    "content": "新用户可注册会员账号，注册后成为普通会员。注册需提供用户名、密码等信息。",
+    "source": "document/sql/mall.sql :: ums_member + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-flash-sale",
+    "title": "秒杀活动",
+    "content": "秒杀商品超时关闭时间为 60 分钟，比普通订单更短。秒杀活动有时间限制，商品数量有限。",
+    "source": "document/sql/mall.sql :: sms_flash_promotion + oms_order_setting",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-new-product",
+    "title": "新品推荐",
+    "content": "平台有新品推荐位，展示最新上架商品。新品商品同样遵守价格与库存实时口径。",
+    "source": "document/sql/mall.sql :: sms_home_new_product",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-brand-focus",
+    "title": "品牌推荐",
+    "content": "平台有品牌推荐位，展示重点合作品牌。用户可按品牌筛选商品。",
+    "source": "document/sql/mall.sql :: sms_home_brand",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-subject-recommend",
+    "title": "专题推荐",
+    "content": "平台有专题推荐位（如服装专题、手机专题），展示主题活动商品。",
+    "source": "document/sql/mall.sql :: cms_subject",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-after-sale-reason-quality",
+    "title": "质量问题退货",
+    "content": "因质量问题退货属于可选退货原因，可提交退货申请并选择「质量问题」原因，附上说明与凭证。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 1)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-after-sale-reason-size",
+    "title": "尺码问题退货",
+    "content": "因尺码太大可申请退货，选择「尺码太大」退货原因。请在申请时说明具体尺码问题。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 2)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-after-sale-reason-color",
+    "title": "颜色不喜欢退货",
+    "content": "因颜色不喜欢可申请退货，选择「颜色不喜欢」退货原因。请在申请时说明具体情况。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 3)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-seven-day-return",
+    "title": "7 天无理由退货",
+    "content": "支持 7 天无理由退货，符合条件的商品可在签收后 7 天内申请无理由退货，需保证商品完好不影响二次销售。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 4)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-invoice-issue",
+    "title": "发票问题",
+    "content": "发票问题属于可选退货/售后原因，可在售后申请中选择「发票问题」并说明情况。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 12)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-logistics-issue",
+    "title": "物流问题售后",
+    "content": "物流问题（如丢件、破损、迟迟不更新）属于可选售后原因，可在售后申请中选择「物流问题」。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 14)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-after-sale-issue",
+    "title": "售后问题",
+    "content": "售后问题（如退款进度、维修、补偿）属于可选售后原因，可在售后申请中选择「售后问题」并描述诉求。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 15)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-other-issue",
+    "title": "其他问题",
+    "content": "其他问题属于可选售后原因，无法归入现有原因时选择「其他问题」并详细描述。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 13)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-price-reason-disabled",
+    "title": "价格问题原因说明",
+    "content": "「价格问题」退货原因当前为不启用状态，因价格问题申请退货请选择其他适用原因（如 7 天无理由退货）。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 5, status=0)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-general",
+    "title": "全品类通用券",
+    "content": "全品类通用券适用于平台所有商品，示例为满 100 减 10。使用门槛由券的最低消费金额决定。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 27)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-phone",
+    "title": "手机分类专用券",
+    "content": "手机分类专用券仅适用于手机分类商品，示例为满 1000 减 100。使用门槛由券的最低消费金额决定。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 28)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-apple",
+    "title": "苹果手机专用券",
+    "content": "苹果手机专用券仅适用于苹果手机商品，示例为满 4000 减 600。使用门槛由券的最低消费金额决定。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 29)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-xiaomi",
+    "title": "小米手机专用券",
+    "content": "小米手机专用券仅适用于小米手机商品，示例为满 2000 减 200。使用门槛由券的最低消费金额决定。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 30)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-limited",
+    "title": "限时优惠券",
+    "content": "限时优惠券有明确有效期，过期自动失效。示例限时券为满 500 减 20，有效期较短。",
+    "source": "document/sql/mall.sql :: sms_coupon (id 31)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-coupon-expired-note",
+    "title": "过期券说明",
+    "content": "本地演示数据中的样例券有效期截止 2023 年，已全部过期，属于历史演示数据。实际可用券以商品详情页实时返回的 couponList 为准，过期券不会出现在可用券提示中。",
+    "source": "document/sql/mall.sql :: sms_coupon (end_time 2023-11-30)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-product-status-filter",
+    "title": "在售商品口径",
+    "content": "只有已上架、通过审核、未被删除且有库存的商品才会展示给用户。下架、未审核或已删除商品不会出现在推荐中。",
+    "source": "设计 6.4 + PmsPortalProductServiceImpl 二次过滤",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-stock-commitment",
+    "title": "库存承诺口径",
+    "content": "客服不承诺具体库存数字与到货时效。商品库存以详情页实时数据为准，商品显示「有货」或「无货」。",
+    "source": "设计 6.7 + ProductCardAssembler stock_hint",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-refund-policy",
+    "title": "退款政策",
+    "content": "退货申请审核通过并寄回商品、商家确认收货后，退款将原路退回。退款进度可在售后单查看。",
+    "source": "document/sql/mall.sql :: oms_order_return_apply + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-exchange-policy",
+    "title": "换货政策",
+    "content": "换货属于售后场景，可选择「售后问题」原因提交申请，说明换货诉求（如换尺码、换颜色），商家审核后处理。",
+    "source": "document/sql/mall.sql :: oms_order_return_reason (id 15) + 设计",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-order-cancel",
+    "title": "订单取消",
+    "content": "待付款订单超时自动取消（普通 120 分钟、秒杀 60 分钟）；已支付订单取消或退货属于写操作，需转人工客服处理，AI 客服不直接操作订单。",
+    "source": "设计 5.5 + oms_order_setting",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-complaint-channel",
+    "title": "投诉处理渠道",
+    "content": "投诉与纠纷属于转人工场景，AI 客服不直接处理投诉，会记录问题并转接人工客服。",
+    "source": "设计 5.5（complaint → handoff）",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-ai-disclosure",
+    "title": "AI 客服声明",
+    "content": "本客服由 AI 提供自动回复，内容仅供参考；涉及订单、退款、投诉等重要事项会转接人工客服。AI 生成内容已按相关规定进行标识。",
+    "source": "AiProperties.Compliance.aiDisclosure + 2025-09-01 标识办法",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-privacy-account",
+    "title": "账号隐私保护",
+    "content": "客服不会泄露会员的订单、地址、手机号等隐私信息；查询订单需先登录，AI 客服只访问当前登录会员本人的数据。",
+    "source": "设计 9.x 红线（memberId 服务端注入）+ MemberAuth",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-service-hours",
+    "title": "人工客服服务时间",
+    "content": "人工客服服务时间为每日 9:00 至 21:00，服务时间内承诺 2 小时内回复；非服务时间留言将在下一个工作日 12:00 前回复。",
+    "source": "AiProperties.Handoff (9-21, eta 2h)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-growth-value",
+    "title": "成长值获取",
+    "content": "会员成长值通过消费、签到等行为累积，成长值达到相应门槛后自动升级会员等级，享受更多权益。",
+    "source": "document/sql/mall.sql :: ums_member_level + ums_growth_change_history",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-integration-use",
+    "title": "积分使用",
+    "content": "积分可在下单时抵扣金额，使用比例为 100 积分抵 1 元。积分消费设置由平台配置。",
+    "source": "document/sql/mall.sql :: ums_integration_consume_setting (1, 100, 50, 100, 1)",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-order-detail",
+    "title": "订单详情查询",
+    "content": "登录后可查询订单详情，包含订单商品、金额、收货地址、物流信息等。查询订单详情需校验会员归属，只能查本人的订单。",
+    "source": "设计 5.3 queryOrderDetail + OmsPortalOrderServiceImpl 归属校验",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-return-flow",
+    "title": "退货申请流程",
+    "content": "退货申请流程：选择订单 → 选择退货原因 → 填写说明 → 提交审核 → 审核通过后寄回 → 商家收货 → 退款。AI 客服可提供流程指引，实际发起申请需转人工或按页面操作。",
+    "source": "document/sql/mall.sql :: oms_order_return_apply + 设计 5.5",
+    "verified": true
+  },
+  {
+    "doc_id": "faq-delivery-time",
+    "title": "发货与配送时效",
+    "content": "订单支付后进入待发货状态，商家发货后订单变为已发货，发货后 15 天自动确认收货。具体发货时效以商家承诺为准，客服不承诺到货时效。",
+    "source": "document/sql/mall.sql :: oms_order_setting + oms_order 状态流",
+    "verified": true
   }
 ]

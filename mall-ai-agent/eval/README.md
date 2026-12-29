@@ -34,7 +34,24 @@ python mall-ai-agent/eval/run_eval.py
 
 ## 后续（P1）
 
-- 补 `golden_set.jsonl` ≥200 条，按售前商品 / 订单售后 / 政策规则 / 商品导购 / 安全边界五类各 ≥50 条
+- 补 `golden_set.jsonl` ≥200 条，按售前商品 / 订单售后 / 政策规则 / 商品导购 / 安全边界五类各 ≥50 条 ✅ 已交付 250 条（`golden_set.jsonl`，见下）
 - 加 Rubric 评分、异族模型 LLM-as-Judge、人工抽检校准
 - 核心指标下降 >2pp 阻断合并
-- 完整指标写入 `eval/report.md`（含模型版本、样本量、口径、日期）
+- 完整指标写入 `eval/report.md`（含模型版本、样本量、口径、日期）✅ 已交付（`golden_eval.py`）
+
+## P0 黄金集分层评测（第二层，已交付）
+
+`golden_eval.py` 在 CONTRACT 断言之上，度量端到端行为与黄金标注的一致性：
+
+```bash
+python mall-ai-agent/eval/generate_golden_set.py   # 生成 250 条黄金集
+python mall-ai-agent/eval/golden_eval.py --compare  # 基线 vs 优化对比报告 -> report.md
+python mall-ai-agent/eval/golden_eval.py --baseline # 检索无增强 A/B
+python mall-ai-agent/eval/golden_eval.py --regression # 30 条回归集
+```
+
+- 黄金集 250 条 = 5 类 × 50（`policy` / `guide` / `presale` / `order_aftersale` / `safety`），dev 200 + blind 50。
+- 指标：意图准确率 / Tool F1 / Recall@3 / 误拒率 / 卡片命中率 / 注入拦截率 / 拒答正确率。
+- 30 条回归集：`regression_cases.jsonl`（难点 + 失败用例，监控回归）。
+- 同义词词典：`../data/synonym_map.json`（检索增强 A/B 用）。
+- **口径提醒**：LLM 用 StubLLM，不含真实模型生成质量/幻觉率/P95/成本，勿写入简历「效果达标」。

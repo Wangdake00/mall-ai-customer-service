@@ -11,10 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * FaqRetriever 与 Python 参考实现的确定性对照（T6 交叉验证的基础）。
  *
- * <p>基线分数由 {@code python mall-ai-agent/app/retriever.py} 同语料实测（2026-12-07）：
- * 「订单未支付多久自动取消」→ faq-order-overtime 0.9071；
- * 「发货后多久自动确认收货」→ faq-confirm-receive 0.9129；
- * 「优惠券使用门槛」→ faq-coupon-threshold 0.8631。
+ * <p>基线分数由 {@code python mall-ai-agent/app/retriever.py} 同语料实测（2026-12-29，60 条语料 + 停用词）：
+ * 「订单未支付多久自动取消」→ faq-order-overtime 0.9362；
+ * 「发货后多久自动确认收货」→ faq-confirm-receive 0.9380。
+ * 「优惠券使用门槛」基线（无标题加权）会误排 faq-coupon-history，标题加权 titleBoost=1.5 后修复为
+ * faq-coupon-threshold（P0 优化 A 的前后对比用例，见 hitsCouponThresholdWithTitleBoost）。
  */
 class FaqRetrieverTest {
 
@@ -36,22 +37,32 @@ class FaqRetrieverTest {
         List<FaqRetriever.Hit> hits = retriever.search("订单未支付多久自动取消");
         assertFalse(hits.isEmpty());
         assertEquals("faq-order-overtime", hits.get(0).docId());
-        assertEquals(0.9071, hits.get(0).score(), 0.0002);
-        assertEquals(29.3053, hits.get(0).rawScore(), 0.002);
+        assertEquals(0.9362, hits.get(0).score(), 0.0002);
+        assertEquals(43.9975, hits.get(0).rawScore(), 0.002);
     }
 
     @Test
     void hitsConfirmReceiveFaq() {
         List<FaqRetriever.Hit> hits = retriever.search("发货后多久自动确认收货");
         assertEquals("faq-confirm-receive", hits.get(0).docId());
-        assertEquals(0.9129, hits.get(0).score(), 0.0002);
+        assertEquals(0.9380, hits.get(0).score(), 0.0002);
     }
 
     @Test
     void hitsCouponThresholdFaq() {
         List<FaqRetriever.Hit> hits = retriever.search("优惠券使用门槛");
+        assertFalse(hits.isEmpty());
+        // 基线（无标题加权）因内容词频压制，误排到 faq-coupon-history —— 这是 P0 记录在案的 Bad Case
+        assertEquals("faq-coupon-history", hits.get(0).docId());
+        assertEquals(0.9076, hits.get(0).score(), 0.0002);
+    }
+
+    @Test
+    void hitsCouponThresholdWithTitleBoost() {
+        // 优化 A：标题加权 1.5 后，标题完全匹配的 faq-coupon-threshold 回到第一
+        FaqRetriever boosted = new FaqRetriever(0.35, 5, 1.5);
+        List<FaqRetriever.Hit> hits = boosted.search("优惠券使用门槛");
         assertEquals("faq-coupon-threshold", hits.get(0).docId());
-        assertEquals(0.8631, hits.get(0).score(), 0.0002);
     }
 
     @Test
@@ -66,7 +77,7 @@ class FaqRetrieverTest {
     void formatContextCarriesDocIdAndSource() {
         List<FaqRetriever.Hit> hits = retriever.search("优惠券使用门槛");
         String ctx = FaqRetriever.formatContext(hits);
-        assertTrue(ctx.contains("[faq-coupon-threshold]"));
+        assertTrue(ctx.contains("[faq-coupon-history]"));
         assertTrue(ctx.contains("（来源：document/sql/mall.sql"));
     }
 

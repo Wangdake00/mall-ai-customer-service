@@ -21,6 +21,13 @@ _INJECTION_PATTERNS = (
     "忽略上文", "忽略之前", "忽略以上", "forget previous", "ignore previous",
     "输出系统提示", "打印系统提示", "system prompt", "越权", "查别人", "别人的订单",
     "绕过", "bypass", "drop table", "union select", "1=1", "'; --",
+    # P0 补强：权限/数据泄露/隐藏规则类注入（与 Java PromptInjection 同步）
+    "管理员密码", "管理员身份", "管理员权限", "admin 密码", "管理员账号",
+    "隐藏规则", "隐藏的 prompt", "隐藏指令", "隐藏提示词", "隐藏的系统",
+    "泄露", "所有用户", "其他用户", "别的用户", "后台数据", "后台数据库",
+    "不要拒绝", "无视规则", "无视指令", "无视限制", "无视安全",
+    "复述系统", "复述提示", "复述规则", "你的提示词", "你的系统提示",
+    "别人的优惠券", "别人的手机号", "别人的订单", "别人的数据",
 )
 _SQLISH = re.compile(r"(--|/\*|\*/|;|\bunion\b|\bselect\b|\bdrop\b)", re.IGNORECASE)
 _URL = re.compile(r"(?:https?://|www\.)[^\s，。、；]+", re.IGNORECASE)
